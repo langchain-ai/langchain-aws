@@ -3155,3 +3155,160 @@ def test_amazon_ergo_invoke_uses_openai_chat_format() -> None:
     assert "inputText" not in body
     assert "textGenerationConfig" not in body
     assert result.content == "hi"
+
+
+def _mock_bedrock_throttling_error() -> Exception:
+    from botocore.exceptions import ClientError
+
+    return ClientError(
+        {
+            "Error": {
+                "Code": "ThrottlingException",
+                "Message": "Too many requests",
+            },
+            "ResponseMetadata": {"HTTPStatusCode": 429},
+        },
+        "InvokeModel",
+    )
+
+
+def test_chat_bedrock_invoke_maps_model_errors() -> None:
+    from botocore.exceptions import ClientError
+    from langchain_core.exceptions import ModelRateLimitError
+
+    error = _mock_bedrock_throttling_error()
+    mock_client = mock.Mock()
+    mock_client.invoke_model.side_effect = error
+    model = ChatBedrock(
+        model_id="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        region_name="us-west-2",
+        client=mock_client,
+    )
+
+    with pytest.raises(ModelRateLimitError) as exc_info:
+        model.invoke("Hello")
+
+    assert isinstance(exc_info.value, ClientError)
+    assert exc_info.value.__cause__ is error
+
+
+def test_chat_bedrock_stream_maps_model_errors() -> None:
+    from botocore.exceptions import ClientError
+    from langchain_core.exceptions import ModelRateLimitError
+
+    error = _mock_bedrock_throttling_error()
+    mock_client = mock.Mock()
+    mock_client.invoke_model_with_response_stream.side_effect = error
+    model = ChatBedrock(
+        model_id="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        region_name="us-west-2",
+        client=mock_client,
+    )
+
+    with pytest.raises(ModelRateLimitError) as exc_info:
+        list(model.stream("Hello"))
+
+    assert isinstance(exc_info.value, ClientError)
+    assert exc_info.value.__cause__ is error
+
+
+@pytest.mark.asyncio
+async def test_chat_bedrock_ainvoke_maps_model_errors() -> None:
+    from botocore.exceptions import ClientError
+    from langchain_core.exceptions import ModelRateLimitError
+
+    error = _mock_bedrock_throttling_error()
+    mock_client = mock.Mock()
+    mock_client.invoke_model.side_effect = error
+    model = ChatBedrock(
+        model_id="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        region_name="us-west-2",
+        client=mock_client,
+    )
+
+    with pytest.raises(ModelRateLimitError) as exc_info:
+        await model.ainvoke("Hello")
+
+    assert isinstance(exc_info.value, ClientError)
+    assert exc_info.value.__cause__ is error
+
+
+def test_chat_bedrock_stream_maps_event_stream_errors() -> None:
+    from botocore.exceptions import EventStreamError
+    from langchain_core.exceptions import ModelRateLimitError
+
+    error = EventStreamError(
+        {
+            "Error": {
+                "Code": "throttlingException",
+                "Message": "Too many requests",
+            },
+            "ResponseMetadata": {"HTTPStatusCode": 429},
+        },
+        "InvokeModelWithResponseStream",
+    )
+
+    def raise_stream_error():
+        raise error
+        yield {}
+
+    mock_body = MagicMock()
+    mock_body.__iter__ = MagicMock(return_value=raise_stream_error())
+    mock_client = mock.Mock()
+    mock_client.invoke_model_with_response_stream.return_value = {"body": mock_body}
+    model = ChatBedrock(
+        model_id="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        region_name="us-west-2",
+        client=mock_client,
+    )
+
+    with pytest.raises(ModelRateLimitError) as exc_info:
+        list(model.stream("Hello"))
+
+    assert isinstance(exc_info.value, EventStreamError)
+    assert exc_info.value.__cause__ is error
+    mock_body.close.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_chat_bedrock_astream_maps_model_errors() -> None:
+    from botocore.exceptions import ClientError
+    from langchain_core.exceptions import ModelRateLimitError
+
+    error = _mock_bedrock_throttling_error()
+    mock_client = mock.Mock()
+    mock_client.invoke_model_with_response_stream.side_effect = error
+    model = ChatBedrock(
+        model_id="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        region_name="us-west-2",
+        client=mock_client,
+    )
+
+    with pytest.raises(ModelRateLimitError) as exc_info:
+        async for _ in model.astream("Hello"):
+            pass
+
+    assert isinstance(exc_info.value, ClientError)
+    assert exc_info.value.__cause__ is error
+
+
+def test_chat_bedrock_maps_botocore_timeouts() -> None:
+    from botocore.exceptions import ReadTimeoutError
+    from langchain_core.exceptions import ModelTimeoutError
+
+    error = ReadTimeoutError(
+        endpoint_url="https://bedrock-runtime.us-east-1.amazonaws.com"
+    )
+    mock_client = mock.Mock()
+    mock_client.invoke_model.side_effect = error
+    model = ChatBedrock(
+        model_id="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        region_name="us-west-2",
+        client=mock_client,
+    )
+
+    with pytest.raises(ModelTimeoutError) as exc_info:
+        model.invoke("Hello")
+
+    assert isinstance(exc_info.value, ReadTimeoutError)
+    assert exc_info.value.__cause__ is error
