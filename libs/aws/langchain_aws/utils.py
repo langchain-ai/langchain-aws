@@ -186,12 +186,25 @@ def _new_bedrock_model_error(
 
 
 def _reduce_bedrock_model_error(error: Any) -> Tuple[Any, ...]:
-    """Preserve the generated LangChain/Botocore exception type when pickling."""
+    """Preserve the mapped LangChain/Botocore exception type when pickling.
+
+    Modeled Botocore exceptions are generated dynamically in
+    botocore.errorfactory and cannot be imported by pickle. Rebuild the
+    mapped exception from the first stable Botocore base class instead.
+    """
     error_type = type(error)
+    botocore_error_type = getattr(error_type, "__bedrock_botocore_error_type__")
+    if botocore_error_type.__module__ == "botocore.errorfactory":
+        botocore_error_type = next(
+            base
+            for base in botocore_error_type.__mro__
+            if base.__module__ != "botocore.errorfactory"
+        )
+
     return (
         _rebuild_bedrock_model_error,
         (
-            getattr(error_type, "__bedrock_botocore_error_type__"),
+            botocore_error_type,
             getattr(error_type, "__bedrock_model_error_type__"),
             getattr(error_type, "__bedrock_extra_bases__"),
             error.args,
