@@ -249,6 +249,34 @@ def test_handle_bedrock_error_is_idempotent() -> None:
     assert type(second.value).__name__.count("ModelRateLimitError") == 1
 
 
+def test_modeled_botocore_exception_survives_pickling_with_stubber() -> None:
+    """Mapped modeled exceptions must remain pickleable with real Botocore clients."""
+    import pickle
+
+    from langchain_core.exceptions import ModelRateLimitError
+
+    from langchain_aws.utils import _handle_bedrock_error
+
+    error = _stubbed_converse_error("ThrottlingException", 429)
+
+    # Botocore creates modeled exceptions dynamically; the raw exception itself
+    # is pickleable, but the mapped hybrid type must avoid retaining that class.
+    assert type(error).__module__ == "botocore.errorfactory"
+    assert isinstance(pickle.loads(pickle.dumps(error)), ClientError)
+
+    with pytest.raises(ModelRateLimitError) as exc_info:
+        _handle_bedrock_error(error)
+
+    mapped_error = exc_info.value
+    assert isinstance(mapped_error, ClientError)
+
+    restored = pickle.loads(pickle.dumps(mapped_error))
+    assert isinstance(restored, ModelRateLimitError)
+    assert isinstance(restored, ClientError)
+    assert restored.response == error.response
+    assert restored.operation_name == error.operation_name
+
+
 @pytest.mark.parametrize(
     "error_name", ["ResponseStreamingError", "IncompleteReadError"]
 )
