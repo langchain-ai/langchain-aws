@@ -609,6 +609,15 @@ def test_openai_supports_tool_choice_values(
     assert chat_model.supports_tool_choice_values == expected_values
 
 
+@pytest.mark.parametrize("model", ["us.amazon.ergo-1.0", "global.amazon.ergo-1.0"])
+def test_amazon_ergo_supports_tool_choice_values(model: str) -> None:
+    chat_model = ChatBedrockConverse(model=model, region_name="us-east-1")
+    assert chat_model.supports_tool_choice_values == ("auto", "any", "tool")
+
+    bound = chat_model.bind_tools([GetWeather], tool_choice="any")
+    assert cast(RunnableBinding, bound).kwargs["tool_choice"] == {"any": {}}
+
+
 def test_deepseek_r1_no_tool_choice_support() -> None:
     chat_model = ChatBedrockConverse(model="deepseek.r1-v1:0", region_name="us-east-1")  # type: ignore[call-arg]
 
@@ -2178,6 +2187,8 @@ def test_get_base_model_strips_geo_prefix(model_id: str, base_model: str) -> Non
         ("us.meta.llama3-3-70b-instruct-v1:0", "tool_calling"),
         ("us.amazon.nova-lite-v1:0", False),
         ("us.amazon.nova-2-lite-v1:0", False),
+        ("us.amazon.ergo-1.0", False),
+        ("global.amazon.ergo-1.0", False),
         ("us.amazon.nonstreaming-model-v1:0", True),
         ("us.deepseek.r1-v1:0", "tool_calling"),
         ("deepseek.v3-v1:0", False),
