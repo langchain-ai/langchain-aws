@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import warnings
 from typing import (
     Any,
@@ -9430,3 +9431,72 @@ def test__messages_to_bedrock_redacted_reasoning_dropped_when_rejected() -> None
     actual_messages, _ = _messages_to_bedrock(messages, model_id="deepseek.r1-v1:0")
 
     assert actual_messages[1] == {"role": "assistant", "content": [_ANSWER_BLOCK]}
+
+
+_LEAKED_TOOL_NAME = "docs](/files/guide.md), limit=1000)[TOOL_CALLS]read_file" * 2
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("search_documents=", "search_documents_"),
+        (_LEAKED_TOOL_NAME, re.sub(r"[^a-zA-Z0-9_-]", "_", _LEAKED_TOOL_NAME)[:64]),
+        ("", "_"),
+        ("search_documents", "search_documents"),
+        ("get-weather_v2", "get-weather_v2"),
+    ],
+)
+def test_messages_to_bedrock_makes_tool_use_names_valid(
+    name: str, expected: str
+) -> None:
+    tool_use = {"type": "tool_use", "id": "tooluse_1", "name": name, "input": {}}
+    tool_call = {"name": name, "args": {}, "id": "tooluse_1", "type": "tool_call"}
+    history = [
+        HumanMessage("Find the onboarding guide"),
+        AIMessage(content=[tool_use], tool_calls=[tool_call]),  # type: ignore[list-item]
+        ToolMessage(
+            "Error: not a valid tool", tool_call_id="tooluse_1", status="error"
+        ),
+    ]
+
+    bedrock_messages, _ = _messages_to_bedrock(history)
+
+    tool_uses = [
+        block["toolUse"]
+        for message in bedrock_messages
+        for block in message["content"]
+        if "toolUse" in block
+    ]
+    assert [t["name"] for t in tool_uses] == [expected]
+    assert re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", tool_uses[0]["name"])
+    assert history[1].content[0]["name"] == name  # type: ignore[index]
+
+
+def test_messages_to_bedrock_makes_invalid_tool_call_names_valid() -> None:
+    history = [
+        HumanMessage("Find the onboarding guide"),
+        AIMessage(
+            content=[
+                {
+                    "type": "invalid_tool_call",
+                    "name": "search_documents=",
+                    "args": "{not json",
+                    "id": "tooluse_1",
+                    "error": None,
+                }
+            ],
+        ),
+        ToolMessage(
+            "Error: invalid arguments", tool_call_id="tooluse_1", status="error"
+        ),
+    ]
+
+    bedrock_messages, _ = _messages_to_bedrock(history)
+
+    names = [
+        block["toolUse"]["name"]
+        for message in bedrock_messages
+        for block in message["content"]
+        if "toolUse" in block
+    ]
+    assert names == ["search_documents_"]

@@ -2723,6 +2723,7 @@ def _messages_to_bedrock(
 
     if not bedrock_messages:
         bedrock_messages.append({"role": "user", "content": [{"text": EMPTY_CONTENT}]})
+    _make_tool_use_names_valid(bedrock_messages)
 
     return bedrock_messages, bedrock_system
 
@@ -3956,6 +3957,29 @@ def _tool_input_to_bedrock(tool_input: Any) -> Any:
     except json.JSONDecodeError:
         return {}
     return parsed if isinstance(parsed, dict) else {}
+
+
+_TOOL_USE_NAME_INVALID_CHARS = re.compile(r"[^a-zA-Z0-9_-]")
+_TOOL_USE_NAME_MAX_LENGTH = 64
+
+
+def _make_tool_use_names_valid(bedrock_messages: List[Dict[str, Any]]) -> None:
+    """Replace each malformed `toolUse` name with one Converse accepts in history."""
+    for message in bedrock_messages:
+        content = message.get("content")
+        if not isinstance(content, list):
+            continue
+        for idx, block in enumerate(content):
+            tool_use = block.get("toolUse") if isinstance(block, dict) else None
+            if not isinstance(tool_use, dict):
+                continue
+            name = tool_use.get("name")
+            if not isinstance(name, str):
+                continue
+            valid = _TOOL_USE_NAME_INVALID_CHARS.sub("_", name)
+            valid = valid[:_TOOL_USE_NAME_MAX_LENGTH] or "_"
+            if valid != name:
+                content[idx] = {**block, "toolUse": {**tool_use, "name": valid}}
 
 
 def _upsert_tool_calls_to_bedrock_content(
