@@ -66,14 +66,25 @@ def ranking_line(prefix: str, *labels: str):
         """
         return re.sub(r"\(.*?\)", "", part).strip(" `*_\t").strip()
 
+    def after_label(line: str) -> str:
+        """The text after the last occurrence of the prefix, or the line if it has none.
+
+        The last occurrence, because a model may label the copied line, writing
+        "**Rule of 40 ranking:** `Rule of 40 ranking: A > B > C`".
+        """
+        if prefix.lower() not in line:
+            return line
+        return line.rsplit(prefix.lower(), 1)[1].lstrip(" *_`:")
+
     def check(traj, answer):
         lines = [ln.lower() for ln in answer.splitlines() if ln.strip()]
         for i, low in enumerate(lines):
             if prefix.lower() not in low:
                 continue
-            claim = low.split(prefix.lower(), 1)[1].lstrip(" *_`:")
+            claim = after_label(low)
             if not clean(claim) and i + 1 < len(lines):
-                claim = lines[i + 1]  # the label was a heading; the order follows it
+                # The label was a heading; the order follows it, possibly as the copied line.
+                claim = after_label(lines[i + 1])
             got = [g for g in (clean(p) for p in claim.split(">")) if g]
             if got == want:
                 return True, ""

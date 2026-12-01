@@ -32,7 +32,7 @@ tokens of raw filings.
 | # | Notebook | The story | Runtime | Cost |
 |---|---|---|---|---|
 | 1 | [`01_evaluate_deep_agents_locally.ipynb`](./01_evaluate_deep_agents_locally.ipynb) | **Your eval passes and measures nothing.** Three pitfalls, each demonstrated, then checks that provably fail when behavior breaks. | ~3 min | Bedrock + MicroVMs |
-| 2 | [`02_score_traces_with_agentcore_evaluations.ipynb`](./02_score_traces_with_agentcore_evaluations.ipynb) | **Score real traces with AWS evaluators, in seconds.** Replay recorded spans, no agent invocation, no deploy, including a multi-dimension custom judge. | ~2 min | `Evaluate` calls only |
+| 2 | [`02_score_traces_with_agentcore_evaluations.ipynb`](./02_score_traces_with_agentcore_evaluations.ipynb) | **Score real traces with AWS evaluators, in seconds.** Replay recorded spans (with no agent invocation or deploy) and score them with a multi-dimension custom judge. | ~2 min | `Evaluate` calls only |
 | 3 | [`03_close_the_loop_on_agentcore_runtime.ipynb`](./03_close_the_loop_on_agentcore_runtime.ipynb) | **Let AgentCore find the bug, then verify its fix.** Deploy with the AgentCore CLI, let AgentCore run a dataset and cluster the failures, get a prompt rewrite, A/B it and a human fix on live traffic, then read monitoring. | ~90 min | real, teardown included |
 
 Notebook 2 needs no deploy and no agent run, so it is the cheapest way to learn the
@@ -123,7 +123,7 @@ figures yourself. The evaluation code never asks where they came from.
   CloudWatch Transaction Search, which evaluation needs: without it there are no spans.
 
 ```bash
-pip install "langchain-aws[tools]>=1.7.6" "deepagents>=0.7.13" "bedrock-agentcore>=1.25.0"
+pip install "langchain-aws[tools]>=1.7.6" "deepagents>=0.7.13" "bedrock-agentcore>=1.27.0"
 ```
 
 ## Optional: LangSmith

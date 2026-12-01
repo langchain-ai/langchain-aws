@@ -36,7 +36,7 @@ def publish_dataset(*, region: str, name: str, scenarios: list[tuple[str, str]])
     """Publish `(scenario_id, prompt)` pairs as a one-turn evaluation dataset. Returns its id."""
     client = DatasetClient(region_name=region)
     dataset = client.create_dataset_and_wait(
-        dataset_name=name, schema_type="AGENTCORE_EVALUATION_PREDEFINED_V1",
+        dataset_name=name,
         source={"inlineExamples": {"examples": [
             {"scenario_id": sid, "turns": [{"input": prompt}]} for sid, prompt in scenarios]}})
     client.create_dataset_version_and_wait(dataset_id=dataset["datasetId"])

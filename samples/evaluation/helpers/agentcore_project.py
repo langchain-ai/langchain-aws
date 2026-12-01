@@ -160,6 +160,8 @@ def ab_test(project: Project, *, name: str, control, treatment, prompt: str, n: 
     while _json("eval", "ab-test", "get", "--id", ab_id, cwd=project.root).get("executionStatus") != "RUNNING":
         time.sleep(10)
     runs = _send(project, prompt, n)
+    # A run that hit LangGraph's recursion limit still produced a session to score. The runtime
+    # entrypoint returns it as {"error": "GraphRecursionError: Recursion limit of ... reached"}.
     answered = {r["session_id"] for r in runs if r["result"] or "Recursion" in r["error"]}
     deadline = time.time() + timeout_s
     while True:
@@ -175,7 +177,6 @@ def ab_test(project: Project, *, name: str, control, treatment, prompt: str, n: 
         rs = [r for r in runs if scores.get(r["session_id"], ("",))[0] == arm]
         arms[arm] = {"sessions": len(rs), "completed": sum(bool(r["result"]) for r in rs),
                      "recursion": sum("Recursion" in r["error"] for r in rs),
-                     "timeout": sum("Gateway" in r["error"] for r in rs),
                      "goal_success": statistics.mean(scores[r["session_id"]][2] for r in rs) if rs else 0.0,
                      "answers": [r["result"] for r in rs if r["result"]]}
     return {"arms": arms, "analysis": got.get("results")}
@@ -202,6 +203,23 @@ def monitoring(project: Project, *, hours: float = 3.0) -> list[dict]:
 
 
 def teardown(project: Project) -> None:
-    """Remove every project resource. Log groups are kept."""
+    """Remove every project resource, and the A/B tests run on its gateway. Log groups are kept.
+
+    A/B tests are not project resources, so `remove all` leaves them behind. A test must be
+    stopped before it can be deleted, so one that `ab_test` did not finish is stopped first. A
+    test still starting up (NOT_STARTED) ignores stop, so the stop is repeated once it runs.
+    """
+    for test in _json("eval", "ab-test", "list", cwd=project.root).get("abTests", []):
+        if not test.get("gatewayArn", "").endswith(f"/{project.gateway_id}"):
+            continue
+        ab_id = test["abTestId"]
+        for _ in range(60):
+            status = _json("eval", "ab-test", "get", "--id", ab_id, cwd=project.root).get("executionStatus")
+            if status == "STOPPED":
+                break
+            if status == "RUNNING":
+                _cli("eval", "ab-test", "stop", "--id", ab_id, cwd=project.root, check=False)
+            time.sleep(10)
+        _cli("eval", "ab-test", "delete", "--id", ab_id, cwd=project.root)
     _cli("remove", "all", "--yes", cwd=project.root)
     _cli("deploy", "--yes", cwd=project.root)
