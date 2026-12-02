@@ -526,3 +526,150 @@ def test_similarity_search_with_relevance_scores_invalid(vector_store) -> None:
     vector_store.distance_metric = "unknown_metric"
     with pytest.raises(ValueError):
         vector_store.similarity_search_with_relevance_scores("query text")
+
+
+def test_add_texts_with_create_index_and_text_search_configurations(
+    vector_store,
+) -> None:
+    vector_store.non_filterable_metadata_keys = ["_page_content"]
+    vector_store.text_search_configurations = [
+        {"metadataKey": "_page_content", "language": "en"}
+    ]
+    vector_store.client.get_index.side_effect = ClientError(
+        {"Error": {"Code": "NotFoundException"}}, ""
+    )
+    vector_store.add_texts(["text1"])
+    vector_store.client.create_index.assert_called_once_with(
+        vectorBucketName=vector_store.vector_bucket_name,
+        indexName=vector_store.index_name,
+        dataType="float32",
+        dimension=4,
+        distanceMetric="cosine",
+        metadataConfiguration={
+            "nonFilterableMetadataKeys": ["_page_content"],
+            "textSearchConfigurations": [
+                {"metadataKey": "_page_content", "language": "en"}
+            ],
+        },
+    )
+
+
+def _scored_vectors() -> dict:
+    return {
+        "vectors": [
+            {
+                "key": "id1",
+                "metadata": {"_page_content": "error E1234", "title": "a"},
+                "scores": {
+                    "fused": 0.033,
+                    "bm25Scores": [
+                        {"metadataKey": "_page_content", "score": 1.5},
+                        {"metadataKey": "title", "score": 0.5},
+                    ],
+                },
+            },
+            {
+                "key": "id2",
+                "metadata": {"_page_content": "reset the device", "title": "b"},
+                "scores": {"fused": 0.016},
+            },
+        ]
+    }
+
+
+def test_hybrid_search_with_score(vector_store) -> None:
+    vector_store.client.query_vectors.return_value = _scored_vectors()
+
+    result = vector_store.hybrid_search_with_score("error E1234", k=2)
+
+    vector_store.client.query_vectors.assert_called_once_with(
+        vectorBucketName="test-bucket",
+        indexName="test-index",
+        topK=2,
+        queryTexts=[{"text": "error E1234", "metadataKey": "_page_content"}],
+        returnMetadata=True,
+        returnScores=True,
+        queryVector={"float32": [0.1, 0.2, 0.3, 0.4]},
+    )
+    assert result == [
+        (Document("error E1234", id="id1", metadata={"title": "a"}), 0.033),
+        (Document("reset the device", id="id2", metadata={"title": "b"}), 0.016),
+    ]
+
+
+def test_hybrid_search_with_filter_and_text_search_keys(vector_store) -> None:
+    vector_store.client.query_vectors.return_value = _scored_vectors()
+
+    docs = vector_store.hybrid_search(
+        "E1234",
+        k=2,
+        filter={"title": {"$eq": "a"}},
+        text_search_keys=["_page_content", "title"],
+    )
+
+    kwargs = vector_store.client.query_vectors.call_args.kwargs
+    assert kwargs["filter"] == {"title": {"$eq": "a"}}
+    assert kwargs["queryTexts"] == [
+        {"text": "E1234", "metadataKey": "_page_content"},
+        {"text": "E1234", "metadataKey": "title"},
+    ]
+    assert [doc.id for doc in docs] == ["id1", "id2"]
+
+
+def test_full_text_search_with_score(vector_store, mock_embedding) -> None:
+    vector_store.client.query_vectors.return_value = _scored_vectors()
+
+    result = vector_store.full_text_search_with_score("E1234", k=2)
+
+    kwargs = vector_store.client.query_vectors.call_args.kwargs
+    assert "queryVector" not in kwargs
+    assert kwargs["queryTexts"] == [{"text": "E1234", "metadataKey": "_page_content"}]
+    mock_embedding.embed_query.assert_not_called()
+    assert [score for _, score in result] == [2.0, 0.0]
+
+
+def test_full_text_search_without_page_content_key_requires_keys(
+    mock_client,
+) -> None:
+    store = AmazonS3Vectors(
+        vector_bucket_name="test-bucket",
+        index_name="test-index",
+        page_content_metadata_key=None,
+        client=mock_client,
+    )
+    with pytest.raises(ValueError, match="text_search_keys"):
+        store.full_text_search("E1234")
+    mock_client.query_vectors.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("search_type", "method"),
+    [("hybrid", "hybrid_search"), ("full_text", "full_text_search")],
+)
+def test_retriever_text_search_types(vector_store, search_type, method) -> None:
+    expected = [Document("doc", id="id1")]
+    with patch.object(vector_store, method, return_value=expected) as search:
+        retriever = vector_store.as_retriever(
+            search_type=search_type, search_kwargs={"k": 3}
+        )
+        assert retriever.invoke("E1234") == expected
+        search.assert_called_once_with("E1234", k=3)
+
+
+@pytest.mark.parametrize(
+    ("search_type", "method"),
+    [("hybrid", "hybrid_search"), ("full_text", "full_text_search")],
+)
+async def test_retriever_text_search_types_async(
+    vector_store, search_type, method
+) -> None:
+    expected = [Document("doc", id="id1")]
+    with patch.object(vector_store, method, return_value=expected) as search:
+        retriever = vector_store.as_retriever(search_type=search_type)
+        assert await retriever.ainvoke("E1234") == expected
+        search.assert_called_once_with("E1234")
+
+
+def test_retriever_rejects_unknown_search_type(vector_store) -> None:
+    with pytest.raises(ValueError, match="not allowed"):
+        vector_store.as_retriever(search_type="keyword")
