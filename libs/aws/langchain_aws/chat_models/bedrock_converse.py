@@ -2429,7 +2429,7 @@ def _raise_if_context_overflow(error: ClientError) -> None:
     """
     error_info = error.response.get("Error", {})
     # Event stream errors use a lowercase code, e.g. "validationException".
-    if error_info.get("Code", "").lower() != "validationexception":
+    if str(error_info.get("Code", "")).lower() != "validationexception":
         return
     error_message = str(error_info.get("Message", "")).lower()
     if any(marker in error_message for marker in _CONTEXT_OVERFLOW_MARKERS):
@@ -2450,7 +2450,7 @@ def _handle_bedrock_error(error: ClientError) -> None:
     """
     _raise_if_context_overflow(error)
 
-    error_code = error.response.get("Error", {}).get("Code", "")
+    error_code = str(error.response.get("Error", {}).get("Code", ""))
     error_message = str(error)
 
     # Check for InvokeTool permission errors
