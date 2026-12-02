@@ -3083,3 +3083,62 @@ def test_convert_one_message_to_text_openai_tool_message(
         f"<|channel|>commentary"
         f"<|message|>result<|end|>"
     )
+
+
+@pytest.mark.parametrize(
+    ("model_id", "kwargs", "provider", "format_provider"),
+    [
+        ("us.amazon.ergo-1.0", {}, "amazon", "openai"),
+        ("global.amazon.ergo-1.0", {}, "amazon", "openai"),
+        (
+            "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc",
+            {"provider": "amazon", "base_model_id": "amazon.ergo-1.0"},
+            "amazon",
+            "openai",
+        ),
+        ("us.amazon.nova-lite-v1:0", {}, "amazon", "amazon"),
+        ("anthropic.claude-haiku-4-5-20251001-v1:0", {}, "anthropic", "anthropic"),
+    ],
+)
+def test_get_format_provider(
+    model_id: str, kwargs: dict, provider: str, format_provider: str
+) -> None:
+    llm = ChatBedrock(model=model_id, region="us-east-1", **kwargs)
+    assert llm._get_format_provider() == format_provider
+    assert llm._get_provider() == provider
+
+
+def test_amazon_ergo_invoke_uses_openai_chat_format() -> None:
+    mock_client = MagicMock()
+    mock_response = MagicMock()
+    mock_response.get.return_value.read.return_value = json.dumps(
+        {
+            "choices": [
+                {
+                    "finish_reason": "stop",
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "hi"},
+                }
+            ],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+        }
+    ).encode()
+    mock_response.get.side_effect = lambda key, default=None: {
+        "body": mock_response.get.return_value,
+        "ResponseMetadata": {"HTTPHeaders": {}},
+    }.get(key, default)
+    mock_client.invoke_model.return_value = mock_response
+
+    llm = ChatBedrock(
+        client=mock_client,
+        model="us.amazon.ergo-1.0",
+        region="us-east-1",
+        model_kwargs={"max_tokens": 100},
+    )
+    result = llm.invoke([HumanMessage(content="Reply with one word: hi")])
+
+    body = json.loads(mock_client.invoke_model.call_args[1]["body"])
+    assert body["messages"] == [{"role": "user", "content": "Reply with one word: hi"}]
+    assert "inputText" not in body
+    assert "textGenerationConfig" not in body
+    assert result.content == "hi"

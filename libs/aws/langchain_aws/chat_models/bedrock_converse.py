@@ -926,7 +926,7 @@ class ChatBedrockConverse(BaseChatModel):
             # AI21 Jamba 1.5 models
             (provider == "ai21" and "jamba-1-5" in model_id_lower)
             or
-            # Some Amazon Nova models
+            # Some Amazon Nova models and Amazon Ergo
             (
                 provider == "amazon"
                 and any(
@@ -937,6 +937,7 @@ class ChatBedrockConverse(BaseChatModel):
                         "nova-pro",
                         "nova-premier",
                         "nova-2-lite",
+                        "ergo",
                     ]
                 )
             )
@@ -1220,7 +1221,7 @@ class ChatBedrockConverse(BaseChatModel):
                     self.supports_tool_choice_values = ()
             elif "mistral-large" in base_model:
                 self.supports_tool_choice_values = ("auto", "any")
-            elif "nova" in base_model:
+            elif "nova" in base_model or base_model.startswith("amazon.ergo"):
                 self.supports_tool_choice_values = ("auto", "any", "tool")
             elif "deepseek" in base_model and "r1-v1" not in base_model:
                 if thinking_enabled_in_params(
