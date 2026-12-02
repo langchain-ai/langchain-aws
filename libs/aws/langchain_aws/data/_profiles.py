@@ -43,6 +43,19 @@ _PROFILES: dict[str, dict[str, Any]] = {
             "high",
         ],
         "image_tool_message": True,
+        "cache": {
+            "implicit": True,
+            "explicit": {
+                "ttl": [
+                    "5m",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "system",
+                    "messages",
+                ],
+            },
+        },
     },
     "amazon.nova-lite-v1:0": {
         "name": "Nova Lite",
@@ -65,6 +78,19 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "attachment": True,
         "temperature": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": True,
+            "explicit": {
+                "ttl": [
+                    "5m",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "system",
+                    "messages",
+                ],
+            },
+        },
     },
     "amazon.nova-micro-v1:0": {
         "name": "Nova Micro",
@@ -85,6 +111,19 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_calling": True,
         "attachment": False,
         "temperature": True,
+        "cache": {
+            "implicit": True,
+            "explicit": {
+                "ttl": [
+                    "5m",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "system",
+                    "messages",
+                ],
+            },
+        },
     },
     "amazon.nova-pro-v1:0": {
         "name": "Nova Pro",
@@ -107,6 +146,19 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "attachment": True,
         "temperature": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": True,
+            "explicit": {
+                "ttl": [
+                    "5m",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "system",
+                    "messages",
+                ],
+            },
+        },
     },
     "anthropic.claude-fable-5": {
         "name": "Claude Fable 5",
@@ -142,6 +194,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "anthropic.claude-fable-5-1": {
         "name": "Claude Fable 5.1",
@@ -178,6 +245,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "image_tool_message": True,
         "tool_call_streaming": True,
         "tool_choice": False,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "anthropic.claude-fable-5-2": {
         "name": "Claude Fable 5.2",
@@ -214,6 +296,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "image_tool_message": True,
         "tool_call_streaming": True,
         "tool_choice": False,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "anthropic.claude-haiku-4-5-20251001-v1:0": {
         "name": "Claude Haiku 4.5",
@@ -239,6 +336,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 4096,
+            },
+        },
     },
     "anthropic.claude-haiku-5-5": {
         "name": "Claude Haiku 5.5",
@@ -274,6 +386,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "anthropic.claude-opus-4-1-20250805-v1:0": {
         "name": "Claude Opus 4.1",
@@ -299,6 +426,20 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "anthropic.claude-opus-4-5-20251101-v1:0": {
         "name": "Claude Opus 4.5",
@@ -331,6 +472,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 4096,
+            },
+        },
     },
     "anthropic.claude-opus-4-6-v1": {
         "name": "Claude Opus 4.6",
@@ -363,6 +519,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 4096,
+            },
+        },
     },
     "anthropic.claude-opus-4-7": {
         "name": "Claude Opus 4.7",
@@ -396,6 +567,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 4096,
+            },
+        },
     },
     "anthropic.claude-opus-4-8": {
         "name": "Claude Opus 4.8",
@@ -431,6 +617,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "anthropic.claude-opus-5": {
         "name": "Claude Opus 5",
@@ -466,6 +667,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "anthropic.claude-opus-5-5": {
         "name": "Claude Opus 5.5",
@@ -502,6 +718,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "image_tool_message": True,
         "tool_call_streaming": True,
         "tool_choice": False,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "anthropic.claude-sonnet-4-5-20250929-v1:0": {
         "name": "Claude Sonnet 4.5",
@@ -528,6 +759,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "anthropic.claude-sonnet-4-6": {
         "name": "Claude Sonnet 4.6",
@@ -560,6 +806,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "anthropic.claude-sonnet-5": {
         "name": "Claude Sonnet 5",
@@ -595,6 +856,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "anthropic.claude-sonnet-5-5": {
         "name": "Claude Sonnet 5.5",
@@ -631,6 +907,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "image_tool_message": True,
         "tool_call_streaming": True,
         "tool_choice": False,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "apac.amazon.nova-lite-v1:0": {
         "name": "Nova Lite (APAC)",
@@ -654,6 +945,19 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "attachment": True,
         "temperature": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": True,
+            "explicit": {
+                "ttl": [
+                    "5m",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "system",
+                    "messages",
+                ],
+            },
+        },
     },
     "apac.amazon.nova-micro-v1:0": {
         "name": "Nova Micro (APAC)",
@@ -675,6 +979,19 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "structured_output": False,
         "attachment": False,
         "temperature": True,
+        "cache": {
+            "implicit": True,
+            "explicit": {
+                "ttl": [
+                    "5m",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "system",
+                    "messages",
+                ],
+            },
+        },
     },
     "apac.amazon.nova-pro-v1:0": {
         "name": "Nova Pro (APAC)",
@@ -698,6 +1015,19 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "attachment": True,
         "temperature": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": True,
+            "explicit": {
+                "ttl": [
+                    "5m",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "system",
+                    "messages",
+                ],
+            },
+        },
     },
     "au.anthropic.claude-haiku-4-5-20251001-v1:0": {
         "name": "Claude Haiku 4.5 (AU)",
@@ -723,6 +1053,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 4096,
+            },
+        },
     },
     "au.anthropic.claude-haiku-5-5": {
         "name": "Claude Haiku 5.5 (AU)",
@@ -758,6 +1103,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "au.anthropic.claude-opus-4-6-v1": {
         "name": "AU Anthropic Claude Opus 4.6",
@@ -790,6 +1150,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 4096,
+            },
+        },
     },
     "au.anthropic.claude-opus-4-7": {
         "name": "Claude Opus 4.7 (AU)",
@@ -823,6 +1198,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 4096,
+            },
+        },
     },
     "au.anthropic.claude-opus-4-8": {
         "name": "Claude Opus 4.8 (AU)",
@@ -858,6 +1248,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "au.anthropic.claude-opus-5": {
         "name": "Claude Opus 5 (AU)",
@@ -893,6 +1298,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "au.anthropic.claude-opus-5-5": {
         "name": "Claude Opus 5.5 (AU)",
@@ -929,6 +1349,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "image_tool_message": True,
         "tool_call_streaming": True,
         "tool_choice": False,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "au.anthropic.claude-sonnet-4-5-20250929-v1:0": {
         "name": "Claude Sonnet 4.5 (AU)",
@@ -955,6 +1390,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "au.anthropic.claude-sonnet-4-6": {
         "name": "AU Anthropic Claude Sonnet 4.6",
@@ -987,6 +1437,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "au.anthropic.claude-sonnet-5": {
         "name": "Claude Sonnet 5 (AU)",
@@ -1022,6 +1487,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "au.anthropic.claude-sonnet-5-5": {
         "name": "Claude Sonnet 5.5 (AU)",
@@ -1058,6 +1538,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "image_tool_message": True,
         "tool_call_streaming": True,
         "tool_choice": False,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "ca.amazon.nova-lite-v1:0": {
         "name": "Nova Lite (CA)",
@@ -1081,6 +1576,19 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "attachment": True,
         "temperature": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": True,
+            "explicit": {
+                "ttl": [
+                    "5m",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "system",
+                    "messages",
+                ],
+            },
+        },
     },
     "ca.anthropic.claude-haiku-5-5": {
         "name": "Claude Haiku 5.5 (Canada)",
@@ -1116,6 +1624,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "ca.anthropic.claude-sonnet-5-5": {
         "name": "Claude Sonnet 5.5 (Canada)",
@@ -1152,6 +1675,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "image_tool_message": True,
         "tool_call_streaming": True,
         "tool_choice": False,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "deepseek.r1-v1:0": {
         "name": "DeepSeek-R1",
@@ -1244,6 +1782,19 @@ _PROFILES: dict[str, dict[str, Any]] = {
             "high",
         ],
         "image_tool_message": True,
+        "cache": {
+            "implicit": True,
+            "explicit": {
+                "ttl": [
+                    "5m",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "system",
+                    "messages",
+                ],
+            },
+        },
     },
     "eu.amazon.nova-lite-v1:0": {
         "name": "Nova Lite (EU)",
@@ -1267,6 +1818,19 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "attachment": True,
         "temperature": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": True,
+            "explicit": {
+                "ttl": [
+                    "5m",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "system",
+                    "messages",
+                ],
+            },
+        },
     },
     "eu.amazon.nova-micro-v1:0": {
         "name": "Nova Micro (EU)",
@@ -1288,6 +1852,19 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "structured_output": False,
         "attachment": False,
         "temperature": True,
+        "cache": {
+            "implicit": True,
+            "explicit": {
+                "ttl": [
+                    "5m",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "system",
+                    "messages",
+                ],
+            },
+        },
     },
     "eu.amazon.nova-pro-v1:0": {
         "name": "Nova Pro (EU)",
@@ -1311,6 +1888,19 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "attachment": True,
         "temperature": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": True,
+            "explicit": {
+                "ttl": [
+                    "5m",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "system",
+                    "messages",
+                ],
+            },
+        },
     },
     "eu.anthropic.claude-haiku-4-5-20251001-v1:0": {
         "name": "Claude Haiku 4.5 (EU)",
@@ -1336,6 +1926,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 4096,
+            },
+        },
     },
     "eu.anthropic.claude-haiku-5-5": {
         "name": "Claude Haiku 5.5 (EU)",
@@ -1371,6 +1976,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "eu.anthropic.claude-opus-4-5-20251101-v1:0": {
         "name": "Claude Opus 4.5 (EU)",
@@ -1403,6 +2023,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 4096,
+            },
+        },
     },
     "eu.anthropic.claude-opus-4-6-v1": {
         "name": "Claude Opus 4.6 (EU)",
@@ -1435,6 +2070,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 4096,
+            },
+        },
     },
     "eu.anthropic.claude-opus-4-7": {
         "name": "Claude Opus 4.7 (EU)",
@@ -1468,6 +2118,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 4096,
+            },
+        },
     },
     "eu.anthropic.claude-opus-4-8": {
         "name": "Claude Opus 4.8 (EU)",
@@ -1503,6 +2168,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "eu.anthropic.claude-opus-5": {
         "name": "Claude Opus 5 (EU)",
@@ -1538,6 +2218,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "eu.anthropic.claude-opus-5-5": {
         "name": "Claude Opus 5.5 (EU)",
@@ -1574,6 +2269,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "image_tool_message": True,
         "tool_call_streaming": True,
         "tool_choice": False,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "eu.anthropic.claude-sonnet-4-5-20250929-v1:0": {
         "name": "Claude Sonnet 4.5 (EU)",
@@ -1600,6 +2310,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "eu.anthropic.claude-sonnet-4-6": {
         "name": "Claude Sonnet 4.6 (EU)",
@@ -1632,6 +2357,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "eu.anthropic.claude-sonnet-5": {
         "name": "Claude Sonnet 5 (EU)",
@@ -1667,6 +2407,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "eu.anthropic.claude-sonnet-5-5": {
         "name": "Claude Sonnet 5.5 (EU)",
@@ -1703,6 +2458,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "image_tool_message": True,
         "tool_call_streaming": True,
         "tool_choice": False,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "eu.mistral.pixtral-large-2502-v1:0": {
         "name": "Pixtral Large (25.02) (EU)",
@@ -1724,6 +2494,39 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "structured_output": False,
         "attachment": True,
         "temperature": True,
+    },
+    "global.amazon.ergo-1.0": {
+        "name": "Ergo 1.0 (Global)",
+        "release_date": "2026-12-01",
+        "last_updated": "2026-12-01",
+        "open_weights": True,
+        "max_input_tokens": 1048576,
+        "max_output_tokens": 131072,
+        "text_inputs": True,
+        "image_inputs": False,
+        "audio_inputs": False,
+        "video_inputs": False,
+        "text_outputs": True,
+        "image_outputs": False,
+        "audio_outputs": False,
+        "video_outputs": False,
+        "reasoning_output": True,
+        "tool_calling": True,
+        "structured_output": True,
+        "attachment": False,
+        "temperature": False,
+        "cache": {
+            "implicit": True,
+            "explicit": {
+                "ttl": [
+                    "30m",
+                ],
+                "targets": [
+                    "system",
+                    "messages",
+                ],
+            },
+        },
     },
     "global.amazon.nova-2-lite-v1:0": {
         "name": "Nova 2 Lite (Global)",
@@ -1752,6 +2555,19 @@ _PROFILES: dict[str, dict[str, Any]] = {
             "high",
         ],
         "image_tool_message": True,
+        "cache": {
+            "implicit": True,
+            "explicit": {
+                "ttl": [
+                    "5m",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "system",
+                    "messages",
+                ],
+            },
+        },
     },
     "global.anthropic.claude-fable-5": {
         "name": "Claude Fable 5 (Global)",
@@ -1787,6 +2603,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "global.anthropic.claude-fable-5-1": {
         "name": "Claude Fable 5.1 (Global)",
@@ -1823,6 +2654,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "image_tool_message": True,
         "tool_call_streaming": True,
         "tool_choice": False,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "global.anthropic.claude-fable-5-2": {
         "name": "Claude Fable 5.2 (Global)",
@@ -1859,6 +2705,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "image_tool_message": True,
         "tool_call_streaming": True,
         "tool_choice": False,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "global.anthropic.claude-haiku-4-5-20251001-v1:0": {
         "name": "Claude Haiku 4.5 (Global)",
@@ -1884,6 +2745,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 4096,
+            },
+        },
     },
     "global.anthropic.claude-haiku-5-5": {
         "name": "Claude Haiku 5.5 (Global)",
@@ -1919,6 +2795,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "global.anthropic.claude-opus-4-5-20251101-v1:0": {
         "name": "Claude Opus 4.5 (Global)",
@@ -1951,6 +2842,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 4096,
+            },
+        },
     },
     "global.anthropic.claude-opus-4-6-v1": {
         "name": "Claude Opus 4.6 (Global)",
@@ -1983,6 +2889,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 4096,
+            },
+        },
     },
     "global.anthropic.claude-opus-4-7": {
         "name": "Claude Opus 4.7 (Global)",
@@ -2016,6 +2937,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 4096,
+            },
+        },
     },
     "global.anthropic.claude-opus-4-8": {
         "name": "Claude Opus 4.8 (Global)",
@@ -2051,6 +2987,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "global.anthropic.claude-opus-5": {
         "name": "Claude Opus 5 (Global)",
@@ -2086,6 +3037,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "global.anthropic.claude-opus-5-5": {
         "name": "Claude Opus 5.5 (Global)",
@@ -2122,6 +3088,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "image_tool_message": True,
         "tool_call_streaming": True,
         "tool_choice": False,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "global.anthropic.claude-sonnet-4-5-20250929-v1:0": {
         "name": "Claude Sonnet 4.5 (Global)",
@@ -2148,6 +3129,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "global.anthropic.claude-sonnet-4-6": {
         "name": "Claude Sonnet 4.6 (Global)",
@@ -2180,6 +3176,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "global.anthropic.claude-sonnet-5": {
         "name": "Claude Sonnet 5 (Global)",
@@ -2215,6 +3226,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "global.anthropic.claude-sonnet-5-5": {
         "name": "Claude Sonnet 5.5 (Global)",
@@ -2251,6 +3277,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "image_tool_message": True,
         "tool_call_streaming": True,
         "tool_choice": False,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "global.moonshotai.kimi-k3": {
         "name": "Kimi K3 (Global)",
@@ -2272,6 +3313,9 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "structured_output": True,
         "attachment": True,
         "temperature": False,
+        "cache": {
+            "implicit": True,
+        },
     },
     "global.moonshotai.kimi-k3.1": {
         "name": "Kimi K3.1 Pro Highspeed (Global)",
@@ -2293,6 +3337,9 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "structured_output": True,
         "attachment": True,
         "temperature": False,
+        "cache": {
+            "implicit": True,
+        },
     },
     "global.openai.gpt-5.6-luna": {
         "name": "GPT-5.6 Luna (Global)",
@@ -2326,6 +3373,11 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_call_streaming": True,
         "tool_choice": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+        },
     },
     "global.openai.gpt-5.6-sol": {
         "name": "GPT-5.6 Sol (Global)",
@@ -2359,6 +3411,11 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_call_streaming": True,
         "tool_choice": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+        },
     },
     "global.openai.gpt-5.6-terra": {
         "name": "GPT-5.6 Terra (Global)",
@@ -2392,6 +3449,11 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_call_streaming": True,
         "tool_choice": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+        },
     },
     "global.openai.gpt-6-astra": {
         "name": "GPT-6 Astra (Global)",
@@ -2424,6 +3486,11 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_call_streaming": True,
         "tool_choice": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+        },
     },
     "global.openai.gpt-6-luna": {
         "name": "GPT-6 Luna (Global)",
@@ -2457,6 +3524,11 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_call_streaming": True,
         "tool_choice": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+        },
     },
     "global.openai.gpt-6-sol": {
         "name": "GPT-6 Sol (Global)",
@@ -2490,6 +3562,11 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_call_streaming": True,
         "tool_choice": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+        },
     },
     "global.openai.gpt-6.1-sol": {
         "name": "GPT-6.1 Sol (Global)",
@@ -2524,6 +3601,11 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_call_streaming": True,
         "tool_choice": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+        },
     },
     "global.openai.gpt-6.1-terra": {
         "name": "GPT-6.1 Terra (Global)",
@@ -2557,6 +3639,11 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_call_streaming": True,
         "tool_choice": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+        },
     },
     "global.openai.gpt-6.2-astra": {
         "name": "GPT-6.2 Astra (Global)",
@@ -2588,6 +3675,11 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_call_streaming": True,
         "tool_choice": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+        },
     },
     "global.openai.gpt-6.2-sol": {
         "name": "GPT-6.2 Sol (Global)",
@@ -2619,6 +3711,11 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_call_streaming": True,
         "tool_choice": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+        },
     },
     "global.xai.grok-4.6": {
         "name": "Grok 4.6 (Global)",
@@ -2647,6 +3744,9 @@ _PROFILES: dict[str, dict[str, Any]] = {
             "xhigh",
         ],
         "reasoning_effort_default": "low",
+        "cache": {
+            "implicit": True,
+        },
     },
     "global.xai.grok-4.7": {
         "name": "Grok 4.7 (Global)",
@@ -2675,6 +3775,9 @@ _PROFILES: dict[str, dict[str, Any]] = {
             "xhigh",
         ],
         "reasoning_effort_default": "high",
+        "cache": {
+            "implicit": True,
+        },
     },
     "global.zai.glm-5.3": {
         "name": "GLM-5.3 (Global)",
@@ -2704,6 +3807,9 @@ _PROFILES: dict[str, dict[str, Any]] = {
             "max",
         ],
         "reasoning_effort_default": "max",
+        "cache": {
+            "implicit": True,
+        },
     },
     "google.gemma-3-12b-it": {
         "name": "Gemma 3 12B IT",
@@ -2870,6 +3976,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 4096,
+            },
+        },
     },
     "in.anthropic.claude-opus-5": {
         "name": "Claude Opus 5 (India)",
@@ -2905,6 +4026,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "in.anthropic.claude-sonnet-5": {
         "name": "Claude Sonnet 5 (India)",
@@ -2940,6 +4076,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "in.moonshotai.kimi-k3": {
         "name": "Kimi K3 (India)",
@@ -2961,6 +4112,9 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "structured_output": True,
         "attachment": True,
         "temperature": False,
+        "cache": {
+            "implicit": True,
+        },
     },
     "in.moonshotai.kimi-k3.1": {
         "name": "Kimi K3.1 Pro Highspeed (India)",
@@ -2982,6 +4136,9 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "structured_output": True,
         "attachment": True,
         "temperature": False,
+        "cache": {
+            "implicit": True,
+        },
     },
     "in.openai.gpt-5.6-luna": {
         "name": "GPT-5.6 Luna (India)",
@@ -3016,6 +4173,11 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_choice": True,
         "image_tool_message": True,
         "pdf_inputs": False,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+        },
     },
     "in.openai.gpt-5.6-terra": {
         "name": "GPT-5.6 Terra (India)",
@@ -3050,6 +4212,11 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_choice": True,
         "image_tool_message": True,
         "pdf_inputs": False,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+        },
     },
     "jp.amazon.nova-2-lite-v1:0": {
         "name": "Nova 2 Lite (JP)",
@@ -3078,6 +4245,19 @@ _PROFILES: dict[str, dict[str, Any]] = {
             "high",
         ],
         "image_tool_message": True,
+        "cache": {
+            "implicit": True,
+            "explicit": {
+                "ttl": [
+                    "5m",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "system",
+                    "messages",
+                ],
+            },
+        },
     },
     "jp.anthropic.claude-haiku-4-5-20251001-v1:0": {
         "name": "Claude Haiku 4.5 (JP)",
@@ -3103,6 +4283,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 4096,
+            },
+        },
     },
     "jp.anthropic.claude-haiku-5-5": {
         "name": "Claude Haiku 5.5 (JP)",
@@ -3138,6 +4333,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "jp.anthropic.claude-opus-4-7": {
         "name": "Claude Opus 4.7 (JP)",
@@ -3171,6 +4381,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 4096,
+            },
+        },
     },
     "jp.anthropic.claude-opus-4-8": {
         "name": "Claude Opus 4.8 (JP)",
@@ -3206,6 +4431,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "jp.anthropic.claude-opus-5-5": {
         "name": "Claude Opus 5.5 (JP)",
@@ -3242,6 +4482,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "image_tool_message": True,
         "tool_call_streaming": True,
         "tool_choice": False,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "jp.anthropic.claude-sonnet-4-5-20250929-v1:0": {
         "name": "Claude Sonnet 4.5 (JP)",
@@ -3268,6 +4523,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "jp.anthropic.claude-sonnet-4-6": {
         "name": "Claude Sonnet 4.6 (JP)",
@@ -3300,6 +4570,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "meta.llama3-1-70b-instruct-v1:0": {
         "name": "Llama 3.1 70B Instruct",
@@ -3842,6 +5127,11 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_choice": True,
         "image_tool_message": True,
         "pdf_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+        },
     },
     "openai.gpt-5.5": {
         "name": "GPT-5.5",
@@ -3878,6 +5168,11 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_choice": True,
         "image_tool_message": True,
         "pdf_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+        },
     },
     "openai.gpt-5.6-luna": {
         "name": "GPT-5.6 Luna",
@@ -3915,6 +5210,18 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_choice": True,
         "image_tool_message": True,
         "pdf_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+            "explicit": {
+                "ttl": [
+                    "30m",
+                ],
+                "max_breakpoints": 4,
+                "min_tokens": 1024,
+            },
+        },
     },
     "openai.gpt-5.6-sol": {
         "name": "GPT-5.6 Sol",
@@ -3952,6 +5259,18 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_choice": True,
         "image_tool_message": True,
         "pdf_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+            "explicit": {
+                "ttl": [
+                    "30m",
+                ],
+                "max_breakpoints": 4,
+                "min_tokens": 1024,
+            },
+        },
     },
     "openai.gpt-5.6-terra": {
         "name": "GPT-5.6 Terra",
@@ -3987,6 +5306,18 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_choice": True,
         "image_tool_message": True,
         "pdf_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+            "explicit": {
+                "ttl": [
+                    "30m",
+                ],
+                "max_breakpoints": 4,
+                "min_tokens": 1024,
+            },
+        },
     },
     "openai.gpt-6-astra": {
         "name": "GPT-6 Astra",
@@ -4021,6 +5352,18 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_choice": True,
         "image_tool_message": True,
         "pdf_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+            "explicit": {
+                "ttl": [
+                    "30m",
+                ],
+                "max_breakpoints": 4,
+                "min_tokens": 1024,
+            },
+        },
     },
     "openai.gpt-6-luna": {
         "name": "GPT-6 Luna",
@@ -4056,6 +5399,18 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_choice": True,
         "image_tool_message": True,
         "pdf_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+            "explicit": {
+                "ttl": [
+                    "30m",
+                ],
+                "max_breakpoints": 4,
+                "min_tokens": 1024,
+            },
+        },
     },
     "openai.gpt-6-sol": {
         "name": "GPT-6 Sol",
@@ -4093,6 +5448,18 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_choice": True,
         "image_tool_message": True,
         "pdf_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+            "explicit": {
+                "ttl": [
+                    "30m",
+                ],
+                "max_breakpoints": 4,
+                "min_tokens": 1024,
+            },
+        },
     },
     "openai.gpt-6.1-sol": {
         "name": "GPT-6.1 Sol",
@@ -4129,6 +5496,18 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_choice": True,
         "image_tool_message": True,
         "pdf_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+            "explicit": {
+                "ttl": [
+                    "30m",
+                ],
+                "max_breakpoints": 4,
+                "min_tokens": 1024,
+            },
+        },
     },
     "openai.gpt-6.1-terra": {
         "name": "GPT-6.1 Terra",
@@ -4166,6 +5545,18 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_choice": True,
         "image_tool_message": True,
         "pdf_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+            "explicit": {
+                "ttl": [
+                    "30m",
+                ],
+                "max_breakpoints": 4,
+                "min_tokens": 1024,
+            },
+        },
     },
     "openai.gpt-6.2-astra": {
         "name": "GPT-6.2 Astra",
@@ -4197,6 +5588,18 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_call_streaming": True,
         "tool_choice": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+            "explicit": {
+                "ttl": [
+                    "30m",
+                ],
+                "max_breakpoints": 4,
+                "min_tokens": 1024,
+            },
+        },
     },
     "openai.gpt-6.2-sol": {
         "name": "GPT-6.2 Sol",
@@ -4228,6 +5631,18 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_call_streaming": True,
         "tool_choice": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+            "explicit": {
+                "ttl": [
+                    "30m",
+                ],
+                "max_breakpoints": 4,
+                "min_tokens": 1024,
+            },
+        },
     },
     "openai.gpt-oss-120b": {
         "name": "gpt-oss-120b",
@@ -4594,6 +6009,39 @@ _PROFILES: dict[str, dict[str, Any]] = {
         ],
         "reasoning_effort_default": "medium",
     },
+    "us.amazon.ergo-1.0": {
+        "name": "Ergo 1.0 (US)",
+        "release_date": "2026-12-01",
+        "last_updated": "2026-12-01",
+        "open_weights": True,
+        "max_input_tokens": 1048576,
+        "max_output_tokens": 131072,
+        "text_inputs": True,
+        "image_inputs": False,
+        "audio_inputs": False,
+        "video_inputs": False,
+        "text_outputs": True,
+        "image_outputs": False,
+        "audio_outputs": False,
+        "video_outputs": False,
+        "reasoning_output": True,
+        "tool_calling": True,
+        "structured_output": True,
+        "attachment": False,
+        "temperature": False,
+        "cache": {
+            "implicit": True,
+            "explicit": {
+                "ttl": [
+                    "30m",
+                ],
+                "targets": [
+                    "system",
+                    "messages",
+                ],
+            },
+        },
+    },
     "us.amazon.nova-2-lite-v1:0": {
         "name": "Nova 2 Lite (US)",
         "release_date": "2025-12-02",
@@ -4621,6 +6069,19 @@ _PROFILES: dict[str, dict[str, Any]] = {
             "high",
         ],
         "image_tool_message": True,
+        "cache": {
+            "implicit": True,
+            "explicit": {
+                "ttl": [
+                    "5m",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "system",
+                    "messages",
+                ],
+            },
+        },
     },
     "us.amazon.nova-lite-v1:0": {
         "name": "Nova Lite (US)",
@@ -4644,6 +6105,19 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "attachment": True,
         "temperature": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": True,
+            "explicit": {
+                "ttl": [
+                    "5m",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "system",
+                    "messages",
+                ],
+            },
+        },
     },
     "us.amazon.nova-micro-v1:0": {
         "name": "Nova Micro (US)",
@@ -4665,6 +6139,19 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "structured_output": False,
         "attachment": False,
         "temperature": True,
+        "cache": {
+            "implicit": True,
+            "explicit": {
+                "ttl": [
+                    "5m",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "system",
+                    "messages",
+                ],
+            },
+        },
     },
     "us.amazon.nova-pro-v1:0": {
         "name": "Nova Pro (US)",
@@ -4688,6 +6175,19 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "attachment": True,
         "temperature": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": True,
+            "explicit": {
+                "ttl": [
+                    "5m",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "system",
+                    "messages",
+                ],
+            },
+        },
     },
     "us.anthropic.claude-fable-5": {
         "name": "Claude Fable 5 (US)",
@@ -4723,6 +6223,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "us.anthropic.claude-fable-5-1": {
         "name": "Claude Fable 5.1 (US)",
@@ -4759,6 +6274,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "image_tool_message": True,
         "tool_call_streaming": True,
         "tool_choice": False,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "us.anthropic.claude-fable-5-2": {
         "name": "Claude Fable 5.2 (US)",
@@ -4795,6 +6325,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "image_tool_message": True,
         "tool_call_streaming": True,
         "tool_choice": False,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "us.anthropic.claude-haiku-4-5-20251001-v1:0": {
         "name": "Claude Haiku 4.5 (US)",
@@ -4820,6 +6365,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 4096,
+            },
+        },
     },
     "us.anthropic.claude-haiku-5-5": {
         "name": "Claude Haiku 5.5 (US)",
@@ -4855,6 +6415,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "us.anthropic.claude-opus-4-1-20250805-v1:0": {
         "name": "Claude Opus 4.1 (US)",
@@ -4880,6 +6455,20 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "us.anthropic.claude-opus-4-5-20251101-v1:0": {
         "name": "Claude Opus 4.5 (US)",
@@ -4912,6 +6501,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 4096,
+            },
+        },
     },
     "us.anthropic.claude-opus-4-6-v1": {
         "name": "Claude Opus 4.6 (US)",
@@ -4944,6 +6548,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 4096,
+            },
+        },
     },
     "us.anthropic.claude-opus-4-7": {
         "name": "Claude Opus 4.7 (US)",
@@ -4977,6 +6596,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 4096,
+            },
+        },
     },
     "us.anthropic.claude-opus-4-8": {
         "name": "Claude Opus 4.8 (US)",
@@ -5012,6 +6646,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "us.anthropic.claude-opus-5": {
         "name": "Claude Opus 5 (US)",
@@ -5047,6 +6696,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "us.anthropic.claude-opus-5-5": {
         "name": "Claude Opus 5.5 (US)",
@@ -5083,6 +6747,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "image_tool_message": True,
         "tool_call_streaming": True,
         "tool_choice": False,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "us.anthropic.claude-sonnet-4-5-20250929-v1:0": {
         "name": "Claude Sonnet 4.5 (US)",
@@ -5109,6 +6788,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "us.anthropic.claude-sonnet-4-6": {
         "name": "Claude Sonnet 4.6 (US)",
@@ -5141,6 +6835,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "us.anthropic.claude-sonnet-5": {
         "name": "Claude Sonnet 5 (US)",
@@ -5176,6 +6885,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 1024,
+            },
+        },
     },
     "us.anthropic.claude-sonnet-5-5": {
         "name": "Claude Sonnet 5.5 (US)",
@@ -5212,6 +6936,21 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "image_tool_message": True,
         "tool_call_streaming": True,
         "tool_choice": False,
+        "cache": {
+            "explicit": {
+                "ttl": [
+                    "5m",
+                    "1h",
+                ],
+                "max_breakpoints": 4,
+                "targets": [
+                    "tools",
+                    "system",
+                    "messages",
+                ],
+                "min_tokens": 512,
+            },
+        },
     },
     "us.deepseek.r1-v1:0": {
         "name": "DeepSeek-R1 (US)",
@@ -5386,6 +7125,9 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "structured_output": True,
         "attachment": True,
         "temperature": False,
+        "cache": {
+            "implicit": True,
+        },
     },
     "us.moonshotai.kimi-k3.1": {
         "name": "Kimi K3.1 Pro Highspeed (US)",
@@ -5407,6 +7149,9 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "structured_output": True,
         "attachment": True,
         "temperature": False,
+        "cache": {
+            "implicit": True,
+        },
     },
     "us.openai.gpt-5.6-luna": {
         "name": "GPT-5.6 Luna (US)",
@@ -5440,6 +7185,11 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_call_streaming": True,
         "tool_choice": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+        },
     },
     "us.openai.gpt-5.6-sol": {
         "name": "GPT-5.6 Sol (US)",
@@ -5473,6 +7223,11 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_call_streaming": True,
         "tool_choice": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+        },
     },
     "us.openai.gpt-5.6-terra": {
         "name": "GPT-5.6 Terra (US)",
@@ -5506,6 +7261,11 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_call_streaming": True,
         "tool_choice": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+        },
     },
     "us.openai.gpt-6-astra": {
         "name": "GPT-6 Astra (US)",
@@ -5538,6 +7298,11 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_call_streaming": True,
         "tool_choice": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+        },
     },
     "us.openai.gpt-6-luna": {
         "name": "GPT-6 Luna (US)",
@@ -5571,6 +7336,11 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_call_streaming": True,
         "tool_choice": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+        },
     },
     "us.openai.gpt-6-sol": {
         "name": "GPT-6 Sol (US)",
@@ -5604,6 +7374,11 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_call_streaming": True,
         "tool_choice": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+        },
     },
     "us.openai.gpt-6.1-sol": {
         "name": "GPT-6.1 Sol (US)",
@@ -5638,6 +7413,11 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_call_streaming": True,
         "tool_choice": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+        },
     },
     "us.openai.gpt-6.1-terra": {
         "name": "GPT-6.1 Terra (US)",
@@ -5671,6 +7451,11 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_call_streaming": True,
         "tool_choice": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+        },
     },
     "us.openai.gpt-6.2-astra": {
         "name": "GPT-6.2 Astra (US)",
@@ -5702,6 +7487,11 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_call_streaming": True,
         "tool_choice": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+        },
     },
     "us.openai.gpt-6.2-sol": {
         "name": "GPT-6.2 Sol (US)",
@@ -5733,6 +7523,11 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "tool_call_streaming": True,
         "tool_choice": True,
         "image_tool_message": True,
+        "cache": {
+            "implicit": {
+                "min_tokens": 1024,
+            },
+        },
     },
     "us.writer.palmyra-x4-v1:0": {
         "name": "Palmyra X4 (US)",
@@ -5805,6 +7600,9 @@ _PROFILES: dict[str, dict[str, Any]] = {
             "xhigh",
         ],
         "reasoning_effort_default": "low",
+        "cache": {
+            "implicit": True,
+        },
     },
     "us.xai.grok-4.7": {
         "name": "Grok 4.7 (US)",
@@ -5833,6 +7631,9 @@ _PROFILES: dict[str, dict[str, Any]] = {
             "xhigh",
         ],
         "reasoning_effort_default": "high",
+        "cache": {
+            "implicit": True,
+        },
     },
     "us.zai.glm-5.3": {
         "name": "GLM-5.3 (US)",
@@ -5862,6 +7663,9 @@ _PROFILES: dict[str, dict[str, Any]] = {
             "max",
         ],
         "reasoning_effort_default": "max",
+        "cache": {
+            "implicit": True,
+        },
     },
     "writer.palmyra-vision-7b": {
         "name": "Palmyra Vision 7B",
@@ -5955,6 +7759,9 @@ _PROFILES: dict[str, dict[str, Any]] = {
             "high",
         ],
         "reasoning_effort_default": "low",
+        "cache": {
+            "implicit": True,
+        },
     },
     "xai.grok-4.6": {
         "name": "Grok 4.6",
@@ -5983,6 +7790,9 @@ _PROFILES: dict[str, dict[str, Any]] = {
             "xhigh",
         ],
         "reasoning_effort_default": "low",
+        "cache": {
+            "implicit": True,
+        },
     },
     "zai.glm-4.7": {
         "name": "GLM-4.7",
