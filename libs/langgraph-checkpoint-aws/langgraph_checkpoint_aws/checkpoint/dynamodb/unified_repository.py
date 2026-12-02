@@ -513,7 +513,10 @@ class UnifiedRepository:
             ClientError: If query or retrieval operations fail
         """
         pk = _writes_pk(thread_id, checkpoint_ns, checkpoint_id)
-        writes = []
+        # (task_id, idx, channel, value). The sort key is the string
+        # "{task_id}#{idx}", so DynamoDB returns idx 10 before idx 2; sort
+        # numerically so a task's writes come back in the order it made them.
+        writes: list[tuple[str, int, str, Any]] = []
 
         try:
             # Only fetch needed attributes
@@ -522,7 +525,7 @@ class UnifiedRepository:
                 "KeyConditionExpression": "PK = :pk",
                 "ExpressionAttributeValues": {":pk": {"S": pk}},
                 "ProjectionExpression": (
-                    "task_id, channel, ref_key, ref_loc, #t, compression"
+                    "task_id, idx, channel, ref_key, ref_loc, #t, compression"
                 ),
                 "ExpressionAttributeNames": {"#t": "type"},  # 'type' is reserved
                 "ConsistentRead": self.consistent_read,
@@ -534,6 +537,7 @@ class UnifiedRepository:
 
                 for item in response["Items"]:
                     task_id = item["task_id"]["S"]
+                    idx = int(item["idx"]["N"])
                     channel = item["channel"]["S"]
                     ref_key = item["ref_key"]["S"]
                     ref_loc = item["ref_loc"]["S"]
@@ -570,7 +574,7 @@ class UnifiedRepository:
                         payload_type, payload_data, compression_type
                     )
 
-                    writes.append((task_id, channel, value))
+                    writes.append((task_id, idx, channel, value))
 
                 # Check for more pages
                 if "LastEvaluatedKey" not in response:
@@ -578,7 +582,8 @@ class UnifiedRepository:
 
                 params["ExclusiveStartKey"] = response["LastEvaluatedKey"]
 
-            return writes
+            writes.sort(key=lambda write: (write[0], write[1]))
+            return [(task_id, channel, value) for task_id, _, channel, value in writes]
 
         except ClientError as err:
             logger.error(
