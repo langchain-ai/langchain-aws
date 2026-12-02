@@ -6091,6 +6091,33 @@ def test_context_overflow_requires_validation_exception() -> None:
     assert exc_info.value is error
 
 
+def test_handle_bedrock_error_numeric_code_reraises_original() -> None:
+    from botocore.exceptions import ClientError
+
+    from langchain_aws.chat_models.bedrock_converse import _handle_bedrock_error
+
+    response: Any = {
+        "Error": {"Code": 400, "Message": "Request rejected"},
+        "ResponseMetadata": {"HTTPStatusCode": 400},
+    }
+    error = ClientError(response, "Converse")
+
+    with pytest.raises(ClientError) as exc_info:
+        _handle_bedrock_error(error)
+    assert exc_info.value is error
+
+    client = mock.MagicMock()
+    client.converse.side_effect = error
+    llm = ChatBedrockConverse(
+        model="us.anthropic.claude-sonnet-5",
+        region_name="us-east-1",
+        client=client,
+    )
+    with pytest.raises(ClientError) as exc_info:
+        llm.invoke("hello")
+    assert exc_info.value is error
+
+
 def test_context_overflow_preserves_modeled_exception_type() -> None:
     from langchain_core.exceptions import ContextOverflowError
 
