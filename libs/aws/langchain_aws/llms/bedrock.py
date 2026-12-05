@@ -452,6 +452,10 @@ class LLMInputOutputAdapter:
                 input_body["temperature"] = temperature
 
         elif provider in ("openai", "qwen"):
+            if messages is None and prompt is not None:
+                # BedrockLLM passes a plain prompt; these models only accept
+                # chat-style `messages` on InvokeModel.
+                messages = [{"role": "user", "content": prompt}]
             input_body["messages"] = messages
             if max_tokens:
                 # GPT-5.x/GPT-6 reject `max_tokens`; gpt-oss accepts either key.
