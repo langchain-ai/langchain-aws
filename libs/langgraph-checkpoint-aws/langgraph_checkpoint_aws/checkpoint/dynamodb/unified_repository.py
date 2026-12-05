@@ -537,6 +537,7 @@ class UnifiedRepository:
 
                 for item in response["Items"]:
                     task_id = item["task_id"]["S"]
+                    # idx is always written by put_writes (like the fields below)
                     idx = int(item["idx"]["N"])
                     channel = item["channel"]["S"]
                     ref_key = item["ref_key"]["S"]
