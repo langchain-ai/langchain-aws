@@ -1032,6 +1032,12 @@ class BedrockBase(BaseLanguageModel, ABC):
         # provider is the second part, otherwise, the first part
         return parse_model_provider(self.model_id)
 
+    def _get_format_provider(self) -> str:
+        provider = self._get_provider()
+        if provider == "amazon" and "ergo" in (self.base_model_id or self.model_id):
+            return "openai"
+        return provider
+
     def _get_base_model(self) -> str:
         return (
             self.base_model_id
@@ -1087,7 +1093,7 @@ class BedrockBase(BaseLanguageModel, ABC):
     ]:
         _model_kwargs = self.model_kwargs or {}
 
-        provider = self._get_provider()
+        provider = self._get_format_provider()
         params = {**_model_kwargs, **kwargs}
 
         # Pre-process for thinking with tool use
@@ -1252,7 +1258,7 @@ class BedrockBase(BaseLanguageModel, ABC):
     ) -> Iterator[Union[GenerationChunk, AIMessageChunk]]:
         # copied, since the stop sequences and the stream flag below are per call
         _model_kwargs = dict(self.model_kwargs or {})
-        provider = self._get_provider()
+        provider = self._get_format_provider()
 
         if stop:
             if provider not in self.provider_stop_sequence_key_name_map:
@@ -1363,7 +1369,7 @@ class BedrockBase(BaseLanguageModel, ABC):
     ) -> AsyncIterator[Union[GenerationChunk, AIMessageChunk]]:
         # copied, since the stop sequences and the stream flag below are per call
         _model_kwargs = dict(self.model_kwargs or {})
-        provider = self._get_provider()
+        provider = self._get_format_provider()
 
         if stop:
             if provider not in self.provider_stop_sequence_key_name_map:
@@ -1559,7 +1565,7 @@ class BedrockLLM(LLM, BedrockBase):
 
         """
 
-        provider = self._get_provider()
+        provider = self._get_format_provider()
         provider_stop_reason_code = self.provider_stop_reason_key_map.get(
             provider, "stop_reason"
         )
@@ -1655,7 +1661,7 @@ class BedrockLLM(LLM, BedrockBase):
         if not self.streaming:
             raise ValueError("Streaming must be set to True for async operations. ")
 
-        provider = self._get_provider()
+        provider = self._get_format_provider()
         provider_stop_reason_code = self.provider_stop_reason_key_map.get(
             provider, "stop_reason"
         )

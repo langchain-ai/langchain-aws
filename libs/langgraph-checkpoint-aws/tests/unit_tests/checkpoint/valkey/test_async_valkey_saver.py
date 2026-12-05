@@ -329,8 +329,8 @@ class TestAsyncValkeySaverGetTuple:
             }
         )
 
-        result = await saver.aget_tuple(config_without_id)
-        assert result is None
+        with pytest.raises(ValkeyError):
+            await saver.aget_tuple(config_without_id)
 
     @pytest.mark.asyncio
     async def test_aget_tuple_key_error(self, mock_valkey_client, mock_serializer):
@@ -340,8 +340,8 @@ class TestAsyncValkeySaverGetTuple:
 
         saver = AsyncValkeySaver(client=mock_valkey_client, serde=mock_serializer)
 
-        result = await saver.aget_tuple(bad_config)
-        assert result is None
+        with pytest.raises(KeyError):
+            await saver.aget_tuple(bad_config)
 
     @pytest.mark.asyncio
     async def test_aget_tuple_no_checkpoint_ids(
@@ -453,8 +453,8 @@ class TestAsyncValkeySaverGetCheckpointDataErrorHandling:
 
         saver = AsyncValkeySaver(client=mock_valkey_client, serde=mock_serializer)
 
-        result = await saver._get_checkpoint_data("thread", "ns", "checkpoint")
-        assert result == (None, [])
+        with pytest.raises(ValkeyError):
+            await saver._get_checkpoint_data("thread", "ns", "checkpoint")
 
     @pytest.mark.asyncio
     async def test_get_checkpoint_data_json_decode_error(
@@ -473,8 +473,8 @@ class TestAsyncValkeySaverGetCheckpointDataErrorHandling:
 
         saver = AsyncValkeySaver(client=mock_valkey_client, serde=mock_serializer)
 
-        result = await saver._get_checkpoint_data("thread", "ns", "checkpoint")
-        assert result == (None, [])
+        with pytest.raises(orjson.JSONDecodeError):
+            await saver._get_checkpoint_data("thread", "ns", "checkpoint")
 
 
 class TestAsyncValkeySaverAlist:
@@ -501,11 +501,47 @@ class TestAsyncValkeySaverAlist:
 
         saver = AsyncValkeySaver(client=mock_valkey_client, serde=mock_serializer)
 
-        result = []
-        async for item in saver.alist(sample_config):
-            result.append(item)
+        with pytest.raises(ValkeyError):
+            async for _ in saver.alist(sample_config):
+                pass
 
-        assert result == []
+    @pytest.mark.asyncio
+    @pytest.mark.timeout(5)
+    @pytest.mark.parametrize(
+        "limit, expected_steps", [(3, [9, 7, 5]), (5, [9, 7, 5, 3, 1])]
+    )
+    async def test_alist_with_filter_and_limit_returns_every_match_up_to_limit(
+        self, fake_async_client, limit, expected_steps
+    ):
+        """filter + limit must not skip matching checkpoints between batches."""
+        saver = AsyncValkeySaver(client=fake_async_client)
+        config = RunnableConfig(
+            configurable={"thread_id": "test-thread", "checkpoint_ns": ""}
+        )
+        for i in range(10):
+            checkpoint = {
+                "v": 1,
+                "id": f"id{i:02d}",
+                "ts": f"2024-01-01T00:00:{i:02d}+00:00",
+                "channel_values": {},
+                "channel_versions": {},
+                "versions_seen": {},
+            }
+            source = "loop" if i % 2 else "input"
+            config = await saver.aput(
+                config, checkpoint, {"source": source, "step": i}, {}
+            )
+
+        listed = [
+            c
+            async for c in saver.alist(
+                RunnableConfig(configurable={"thread_id": "test-thread"}),
+                filter={"source": "loop"},
+                limit=limit,
+            )
+        ]
+
+        assert [c.metadata["step"] for c in listed] == expected_steps
 
 
 class TestAsyncValkeySaverPut:
@@ -639,9 +675,9 @@ class TestAsyncValkeySaverErrorHandling:
 
         saver = AsyncValkeySaver(client=mock_valkey_client, serde=mock_serializer)
 
-        # Should return None instead of raising exception due to error handling
-        result = await saver.aget_tuple(sample_config)
-        assert result is None
+        # A failed read must not look like a thread with no checkpoint
+        with pytest.raises(ConnectionError):
+            await saver.aget_tuple(sample_config)
 
     @pytest.mark.asyncio
     async def test_serialization_error_during_put(
@@ -672,9 +708,9 @@ class TestAsyncValkeySaverErrorHandling:
 
         saver = AsyncValkeySaver(client=mock_valkey_client, serde=mock_serializer)
 
-        # Should return None instead of raising exception due to error handling
-        result = await saver.aget_tuple(sample_config)
-        assert result is None
+        # A failed read must not look like a thread with no checkpoint
+        with pytest.raises(asyncio.TimeoutError):
+            await saver.aget_tuple(sample_config)
 
 
 class TestAsyncValkeySaverKeyGeneration:

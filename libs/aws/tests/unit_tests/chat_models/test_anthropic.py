@@ -2,15 +2,24 @@
 
 import re
 import warnings
-from typing import Tuple, Type, cast
+from typing import Any, Tuple, Type, cast
+from unittest.mock import patch
 
 import pytest
 from anthropic.types import RawMessageDeltaEvent, RawMessageStopEvent
 from langchain_anthropic.data._profiles import _PROFILES as ANTHROPIC_PROFILES
+from langchain_core.exceptions import OutputParserException
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessageChunk, HumanMessage, SystemMessage
+from langchain_core.messages import (
+    AIMessage,
+    AIMessageChunk,
+    HumanMessage,
+    SystemMessage,
+)
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.runnables import RunnableBinding
 from langchain_tests.unit_tests import ChatModelUnitTests
-from pydantic import SecretStr
+from pydantic import BaseModel, SecretStr
 from pytest import MonkeyPatch
 
 from langchain_aws import ChatAnthropicBedrock
@@ -841,3 +850,99 @@ def test_chat_anthropic_bedrock_stream_message_delta_without_reasoning_tokens() 
         "output_tokens": 188,
         "total_tokens": 188,
     }
+
+
+class _Answer(BaseModel):
+    """The numeric answer."""
+
+    value: int
+
+
+def _structured_output_call(
+    model: str,
+    message: AIMessage,
+    *,
+    include_raw: bool = False,
+    method: str = "function_calling",
+    **model_kwargs: Any,
+) -> tuple[Any, dict[str, Any]]:
+    """Invoke `with_structured_output` with `_generate` stubbed to return `message`.
+
+    Returns the result and the keyword arguments `_generate` received.
+    """
+    llm = ChatAnthropicBedrock(  # type: ignore[call-arg]
+        model=model, region_name="us-east-1", **model_kwargs
+    )
+    reply = ChatResult(generations=[ChatGeneration(message=message)])
+    with patch.object(ChatAnthropicBedrock, "_generate", return_value=reply) as gen:
+        structured = llm.with_structured_output(
+            _Answer,
+            include_raw=include_raw,
+            method=method,  # type: ignore[arg-type]
+        )
+        result = structured.invoke("6 * 7?")
+    return result, dict(gen.call_args.kwargs)
+
+
+_TOOL_CALL = AIMessage(
+    content="",
+    tool_calls=[{"name": "_Answer", "args": {"value": 42}, "id": "toolu_1"}],
+)
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "global.anthropic.claude-sonnet-5-5",
+        "us.anthropic.claude-opus-5-5",
+        "global.anthropic.claude-fable-5-1",
+    ],
+)
+def test_structured_output_does_not_force_tool_for_unsupported_prefixed_ids(
+    model: str,
+) -> None:
+    with pytest.warns(UserWarning, match="forced tool calling"):
+        result, kwargs = _structured_output_call(model, _TOOL_CALL)
+    assert "tool_choice" not in kwargs
+    assert [tool["name"] for tool in kwargs["tools"]] == ["_Answer"]
+    assert result == _Answer(value=42)
+
+
+def test_structured_output_still_forces_tool_for_supported_models() -> None:
+    _, kwargs = _structured_output_call("global.anthropic.claude-sonnet-5", _TOOL_CALL)
+    assert kwargs["tool_choice"] == {"type": "tool", "name": "_Answer"}
+
+
+def test_structured_output_unforced_raises_on_prose() -> None:
+    with pytest.warns(UserWarning), pytest.raises(OutputParserException):
+        _structured_output_call(
+            "global.anthropic.claude-sonnet-5-5", AIMessage(content="Forty-two.")
+        )
+
+
+def test_structured_output_unforced_include_raw() -> None:
+    with pytest.warns(UserWarning):
+        result, _ = _structured_output_call(
+            "global.anthropic.claude-sonnet-5-5", _TOOL_CALL, include_raw=True
+        )
+    assert result["parsed"] == _Answer(value=42)
+    assert result["parsing_error"] is None
+    assert result["raw"].tool_calls[0]["name"] == "_Answer"
+
+
+def test_structured_output_json_schema_unchanged_for_unsupported_ids() -> None:
+    _, kwargs = _structured_output_call(
+        "global.anthropic.claude-sonnet-5-5",
+        AIMessage(content='{"value": 42}'),
+        method="json_schema",
+    )
+    assert "tool_choice" not in kwargs
+    assert "output_config" in kwargs
+
+
+def test_bind_tools_forced_choice_passed_through_for_unsupported_ids() -> None:
+    llm = ChatAnthropicBedrock(  # type: ignore[call-arg]
+        model="global.anthropic.claude-sonnet-5-5", region_name="us-east-1"
+    )
+    bound = llm.bind_tools([_Answer], tool_choice="any")
+    assert cast(RunnableBinding, bound).kwargs["tool_choice"] == {"type": "any"}

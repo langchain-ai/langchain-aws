@@ -1503,6 +1503,104 @@ def test__format_anthropic_messages_strips_extra_fields_from_tool_result_text() 
     assert "id" not in text_block
 
 
+def test__format_anthropic_messages_converts_data_blocks_in_tool_result() -> None:
+    """Test that standard image and file blocks inside tool_result content are
+    converted to Anthropic image and document blocks."""
+    messages = [
+        ToolMessage(  # type: ignore[misc]
+            content=[
+                {
+                    "type": "image",
+                    "id": "lc_1",
+                    "base64": "iVBORw0KGgo=",
+                    "mime_type": "image/png",
+                },
+                {
+                    "type": "file",
+                    "id": "lc_2",
+                    "base64": "JVBERi0xLjQK",
+                    "mime_type": "application/pdf",
+                },
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": "image/jpeg",
+                        "data": "/9j/4AAQ",
+                    },
+                },
+            ],
+            tool_call_id="toolu_01",
+        ),
+    ]
+
+    _, actual = _format_anthropic_messages(messages)
+    assert actual[0]["content"][0]["content"] == [
+        {
+            "type": "image",
+            "source": {
+                "type": "base64",
+                "media_type": "image/png",
+                "data": "iVBORw0KGgo=",
+            },
+        },
+        {
+            "type": "document",
+            "source": {
+                "type": "base64",
+                "media_type": "application/pdf",
+                "data": "JVBERi0xLjQK",
+            },
+        },
+        {
+            "type": "image",
+            "source": {
+                "type": "base64",
+                "media_type": "image/jpeg",
+                "data": "/9j/4AAQ",
+            },
+        },
+    ]
+
+    assert messages[0].content[0]["id"] == "lc_1"  # type: ignore[index]
+
+
+def test__format_anthropic_messages_converts_file_block() -> None:
+    """Test that a standard file block in a HumanMessage becomes a document."""
+    messages = [
+        HumanMessage(  # type: ignore[misc]
+            content=[
+                {"type": "text", "text": "Summarize this."},
+                {
+                    "type": "file",
+                    "base64": "JVBERi0xLjQK",
+                    "mime_type": "application/pdf",
+                },
+            ]
+        ),
+    ]
+
+    _, actual = _format_anthropic_messages(messages)
+    assert actual[0]["content"][1] == {
+        "type": "document",
+        "source": {
+            "type": "base64",
+            "media_type": "application/pdf",
+            "data": "JVBERi0xLjQK",
+        },
+    }
+
+
+def test__format_anthropic_messages_file_block_requires_base64() -> None:
+    messages = [
+        HumanMessage(  # type: ignore[misc]
+            content=[{"type": "file", "url": "https://example.com/report.pdf"}]
+        ),
+    ]
+    with pytest.raises(ValueError, match="in-line base64"):
+        _format_anthropic_messages(messages)
+
+
 def test__convert_messages_to_prompt_anthropic_message_is_none() -> None:
     messages = None
     assert convert_messages_to_prompt_anthropic(messages) == ""
@@ -2985,3 +3083,62 @@ def test_convert_one_message_to_text_openai_tool_message(
         f"<|channel|>commentary"
         f"<|message|>result<|end|>"
     )
+
+
+@pytest.mark.parametrize(
+    ("model_id", "kwargs", "provider", "format_provider"),
+    [
+        ("us.amazon.ergo-1.0", {}, "amazon", "openai"),
+        ("global.amazon.ergo-1.0", {}, "amazon", "openai"),
+        (
+            "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc",
+            {"provider": "amazon", "base_model_id": "amazon.ergo-1.0"},
+            "amazon",
+            "openai",
+        ),
+        ("us.amazon.nova-lite-v1:0", {}, "amazon", "amazon"),
+        ("anthropic.claude-haiku-4-5-20251001-v1:0", {}, "anthropic", "anthropic"),
+    ],
+)
+def test_get_format_provider(
+    model_id: str, kwargs: dict, provider: str, format_provider: str
+) -> None:
+    llm = ChatBedrock(model=model_id, region="us-east-1", **kwargs)
+    assert llm._get_format_provider() == format_provider
+    assert llm._get_provider() == provider
+
+
+def test_amazon_ergo_invoke_uses_openai_chat_format() -> None:
+    mock_client = MagicMock()
+    mock_response = MagicMock()
+    mock_response.get.return_value.read.return_value = json.dumps(
+        {
+            "choices": [
+                {
+                    "finish_reason": "stop",
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "hi"},
+                }
+            ],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+        }
+    ).encode()
+    mock_response.get.side_effect = lambda key, default=None: {
+        "body": mock_response.get.return_value,
+        "ResponseMetadata": {"HTTPHeaders": {}},
+    }.get(key, default)
+    mock_client.invoke_model.return_value = mock_response
+
+    llm = ChatBedrock(
+        client=mock_client,
+        model="us.amazon.ergo-1.0",
+        region="us-east-1",
+        model_kwargs={"max_tokens": 100},
+    )
+    result = llm.invoke([HumanMessage(content="Reply with one word: hi")])
+
+    body = json.loads(mock_client.invoke_model.call_args[1]["body"])
+    assert body["messages"] == [{"role": "user", "content": "Reply with one word: hi"}]
+    assert "inputText" not in body
+    assert "textGenerationConfig" not in body
+    assert result.content == "hi"
