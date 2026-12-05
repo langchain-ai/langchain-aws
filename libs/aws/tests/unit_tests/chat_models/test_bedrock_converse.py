@@ -5431,6 +5431,49 @@ def test_bind_tools_formats_custom_tools_to_dicts() -> None:
     assert tool_def["function"].get("name") == "my_custom_tool"
 
 
+@pytest.mark.parametrize(
+    ("native_strict", "bind_strict", "expected_strict"),
+    [
+        (True, None, True),
+        (False, None, False),
+        (True, False, False),
+        (False, True, True),
+    ],
+)
+def test_bind_native_tool_preserves_strict_in_converse_request(
+    native_strict: bool, bind_strict: Optional[bool], expected_strict: bool
+) -> None:
+    client = mock.MagicMock()
+    client.converse.return_value = _tool_call_converse_response()
+    model = ChatBedrockConverse(
+        model="anthropic.claude-sonnet-4-6", client=client, region_name="us-east-1"
+    )
+    schema = {"type": "object", "properties": {}, "additionalProperties": False}
+    spec = {
+        "name": "ClassifyQuery",
+        "description": "Classify a query",
+        "inputSchema": {"json": schema},
+        "strict": native_strict,
+    }
+    bound = model.bind_tools([{"toolSpec": spec}], strict=bind_strict)
+    bound_tool = cast(RunnableBinding, bound).kwargs["tools"][0]
+    assert bound_tool["function"]["name"] == "ClassifyQuery"
+    bound.invoke("Classify this")
+    assert client.converse.call_args.kwargs["toolConfig"]["tools"] == [
+        {"toolSpec": {**spec, "strict": expected_strict}}
+    ]
+    assert spec["strict"] is native_strict
+
+
+def test_bind_tools_propagates_conflicting_strict_argument() -> None:
+    model = ChatBedrockConverse(
+        model="anthropic.claude-sonnet-4-6", region_name="us-east-1"
+    )
+    function = {"name": "GetWeather", "parameters": {"type": "object"}, "strict": True}
+    with pytest.raises(ValueError, match="already has a 'strict' key"):
+        model.bind_tools([function], strict=False)
+
+
 def test_bind_tools_strict_true() -> None:
     """Test that strict=True sets the flag and applies schema transforms."""
     chat_model = ChatBedrockConverse(
