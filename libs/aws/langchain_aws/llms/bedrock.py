@@ -615,14 +615,16 @@ class LLMInputOutputAdapter:
                     yield _get_invocation_metrics_chunk(chunk_obj)
                     return
 
-            elif (
-                provider == "mistral"
-                and chunk_obj.get(output_key, [{}])[0].get("stop_reason", "") == "stop"
+            elif provider == "mistral" and (
+                chunk_obj.get(output_key, [{}])[0].get("stop_reason")
+                in ("stop", "length")
             ):
                 yield _get_invocation_metrics_chunk(chunk_obj)
                 return
 
-            elif provider == "meta" and chunk_obj.get("stop_reason", "") == "stop":
+            elif provider == "meta" and (
+                chunk_obj.get("stop_reason") in ("stop", "length")
+            ):
                 yield _get_invocation_metrics_chunk(chunk_obj)
                 return
 

@@ -1412,6 +1412,45 @@ async def test_aprepare_output_stream_keeps_last_chunk_and_usage(
 
 
 @pytest.mark.parametrize(
+    "provider, last_event",
+    [
+        (
+            "meta",
+            {
+                "generation": " world",
+                "stop_reason": "length",
+                "amazon-bedrock-invocationMetrics": _USAGE,
+            },
+        ),
+        (
+            "mistral",
+            {
+                "outputs": [{"text": " world", "stop_reason": "length"}],
+                "amazon-bedrock-invocationMetrics": _USAGE,
+            },
+        ),
+    ],
+)
+def test_prepare_output_stream_length_keeps_usage(
+    provider: str, last_event: dict
+) -> None:
+    """A stream cut off at the token limit still reports usage."""
+    chunks = list(
+        LLMInputOutputAdapter.prepare_output_stream(
+            provider, {"body": _stream_events(last_event)}
+        )
+    )
+
+    assert "".join(c.text for c in chunks) == " world"
+    assert chunks[-1].generation_info["usage_metadata"] == {
+        "input_tokens": 5,
+        "output_tokens": 3,
+        "total_tokens": 8,
+        "input_token_details": {"cache_creation": 0, "cache_read": 0},
+    }
+
+
+@pytest.mark.parametrize(
     "error_type, code",
     [
         ("overloaded_error", "serviceUnavailableException"),
