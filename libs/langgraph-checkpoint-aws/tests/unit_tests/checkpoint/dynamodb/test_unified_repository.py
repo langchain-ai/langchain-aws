@@ -466,6 +466,56 @@ class TestPendingWrites:
         )
         assert len(result) == 0
 
+    def test_get_pending_writes_keeps_write_order_past_ten(self):
+        """A task's writes come back in idx order, not in sort key order.
+
+        The sort key is the string "{task_id}#{idx}", so DynamoDB returns
+        "task1#10" before "task1#2". A node that fans out to more than ten
+        `Send`s would otherwise get its sends reordered on resume.
+        """
+        mock_client = Mock()
+        mock_serializer = Mock()
+        mock_storage = Mock()
+
+        repo = UnifiedRepository(
+            dynamodb_client=mock_client,
+            table_name=TEST_TABLE_NAME,
+            serializer=mock_serializer,
+            storage_strategy=mock_storage,
+        )
+
+        def item(task_id: str, idx: int) -> dict:
+            return {
+                "task_id": {"S": task_id},
+                "idx": {"N": str(idx)},
+                "channel": {"S": "__pregel_tasks"},
+                "ref_key": {"S": f"{task_id}#{idx}"},
+                "ref_loc": {"S": "DYNAMODB"},
+                "type": {"S": "msgpack"},
+            }
+
+        keys = [("task1", i) for i in range(12)] + [("task2", -1), ("task2", 0)]
+        # Same order as a DynamoDB query: ascending by the string sort key.
+        items = sorted(
+            (item(task_id, idx) for task_id, idx in keys),
+            key=lambda i: f"{i['task_id']['S']}#{i['idx']['N']}",
+        )
+        mock_client.query.return_value = {"Items": items}
+        mock_storage.retrieve_data.side_effect = lambda ref_key, _loc: ref_key.encode()
+        mock_serializer.deserialize.side_effect = lambda _type, data, _compression: (
+            data.decode()
+        )
+
+        result = repo.get_pending_writes(
+            TEST_THREAD_ID, TEST_CHECKPOINT_NS, TEST_CHECKPOINT_ID
+        )
+
+        assert [value for _, _, value in result] == [
+            *(f"task1#{i}" for i in range(12)),
+            "task2#-1",
+            "task2#0",
+        ]
+
     def test_put_writes_scenarios(self):
         """Test storing writes with multiple scenarios including S3 and empty list."""
         mock_client = Mock()
