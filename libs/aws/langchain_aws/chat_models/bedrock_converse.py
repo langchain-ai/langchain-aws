@@ -1777,6 +1777,9 @@ class ChatBedrockConverse(BaseChatModel):
                 tool["parameters"] = tool.pop("inputSchema")["json"]
                 if strict is not None:
                     tool["strict"] = strict
+                elif tool.get("strict") is False:
+                    # Some Bedrock models reject even a disabled strict flag.
+                    del tool["strict"]
             formatted_custom_tools.append(convert_to_openai_tool(tool, strict=strict))
 
         return self.bind(

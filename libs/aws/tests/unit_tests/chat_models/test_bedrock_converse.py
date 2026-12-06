@@ -5424,13 +5424,13 @@ def test_bind_tools_formats_custom_tools_to_dicts() -> None:
     ("native_strict", "bind_strict", "expected_strict"),
     [
         (True, None, True),
-        (False, None, False),
+        (False, None, None),
         (True, False, False),
         (False, True, True),
     ],
 )
 def test_bind_native_tool_preserves_strict_in_converse_request(
-    native_strict: bool, bind_strict: Optional[bool], expected_strict: bool
+    native_strict: bool, bind_strict: Optional[bool], expected_strict: Optional[bool]
 ) -> None:
     client = mock.MagicMock()
     client.converse.return_value = _tool_call_converse_response()
@@ -5448,8 +5448,13 @@ def test_bind_native_tool_preserves_strict_in_converse_request(
     bound_tool = cast(RunnableBinding, bound).kwargs["tools"][0]
     assert bound_tool["function"]["name"] == "ClassifyQuery"
     bound.invoke("Classify this")
+    expected_spec = dict(spec)
+    if expected_strict is None:
+        del expected_spec["strict"]
+    else:
+        expected_spec["strict"] = expected_strict
     assert client.converse.call_args.kwargs["toolConfig"]["tools"] == [
-        {"toolSpec": {**spec, "strict": expected_strict}}
+        {"toolSpec": expected_spec}
     ]
     assert spec["strict"] is native_strict
 
