@@ -197,8 +197,8 @@ def _make_payment_manager(
             agent_name=config.agent_name,
             bearer_token=bearer_token,
             token_provider=token_provider,
-            # AgentCore measures usage by integration; LangGraph agents report this one.
-            integration_source="langgraph",
+            # Pass integration_source for telemetry attribution
+            integration_source="langchain",
         )
     except Exception as e:
         msg = f"Failed to initialize PaymentManager: {e}"

@@ -406,7 +406,7 @@ class TestMiddleware:
             agent_session,
             backend_session,
         ]
-        assert all(call.kwargs["integration_source"] == "langgraph" for call in calls)
+        assert all(call.kwargs["integration_source"] == "langchain" for call in calls)
 
 
 class TestClientToken:
