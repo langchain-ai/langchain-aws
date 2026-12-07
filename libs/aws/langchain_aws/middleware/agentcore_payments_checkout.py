@@ -35,6 +35,7 @@ try:
         CheckoutState,
         _capture_token,
         _derive_client_token,
+        lift_paid_hold,
         make_create_checkout_tool,
         make_get_payment_intent_tool,
     )
@@ -270,6 +271,14 @@ class AgentCorePaymentsCheckoutMiddleware(AgentMiddleware):
             make_get_payment_intent_tool(self),
         ]
 
+    def before_agent(self, state: Any, runtime: Any) -> dict[str, Any] | None:
+        """Allow checkouts again in a new run, after one was paid in the last run."""
+        return lift_paid_hold(state)
+
+    async def abefore_agent(self, state: Any, runtime: Any) -> dict[str, Any] | None:
+        """Allow checkouts again in a new run, after one was paid in the last run."""
+        return lift_paid_hold(state)
+
     def create_buyer_approval_url(
         self,
         payment_intent_id: str,
@@ -323,7 +332,12 @@ class AgentCorePaymentsCheckoutBackend:
         browser_data = payment["partnerIntentData"]  # send only to the buyer's browser
         # ... the buyer pays in the browser ...
         backend.authorize_payment_intent(payment_intent_id)
-        agent.invoke(Command(resume={"status": "completed"}), thread)
+        agent.invoke(
+            Command(
+                resume={"status": "completed", "payment_intent_id": payment_intent_id}
+            ),
+            thread,
+        )
         ```
     """
 

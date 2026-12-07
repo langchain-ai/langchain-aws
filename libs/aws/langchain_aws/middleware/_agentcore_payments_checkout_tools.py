@@ -5,8 +5,8 @@ the payment provider's browser data: those reach the buyer's browser through the
 merchant's backend, never through the agent. Results use the service's field names.
 
 ``create_checkout`` also records each checkout's outcome in the agent's state, so the
-tools can refuse a second checkout while an earlier one is unconfirmed, and only read
-payments started in the same conversation.
+tools can refuse a second checkout while an earlier one is unconfirmed or in the run
+an earlier one was paid, and only read payments started in the same conversation.
 
 Service errors are never returned to the model; the model gets fixed messages.
 """
@@ -44,6 +44,10 @@ CHECKOUT_INTERRUPT_TYPE = "agentcore_payments_checkout"
 # State key: payment intent ID -> the outcome last reported for it in this thread.
 CHECKOUTS_STATE_KEY = "agentcore_payments_checkouts"
 
+# State key: True once a checkout is paid in the current run. No new checkout starts
+# until the agent is invoked again with new input, such as the buyer's next message.
+PAID_IN_RUN_STATE_KEY = "agentcore_payments_checkout_paid_in_run"
+
 
 def _merge_checkouts(
     current: dict[str, str] | None, update: dict[str, str] | None
@@ -68,6 +72,9 @@ class CheckoutState(AgentState):
 
     agentcore_payments_checkouts: NotRequired[
         Annotated[dict[str, str], PrivateStateAttr, _merge_checkouts]
+    ]
+    agentcore_payments_checkout_paid_in_run: NotRequired[
+        Annotated[bool, PrivateStateAttr]
     ]
 
 
@@ -100,6 +107,11 @@ _EARLIER_PAID_MESSAGE = (
     "No new checkout was started: an earlier checkout in this conversation has been "
     "paid. Tell the buyer. Don't start another checkout in this turn; start one only "
     "if the buyer then asks to buy more."
+)
+_PAID_HOLD_MESSAGE = (
+    "No new checkout was started: a checkout in this conversation was paid, or may "
+    "have been paid, in this turn. Don't start another checkout in this turn; start "
+    "one only if the buyer then asks to buy more."
 )
 _EARLIER_UNCONFIRMED_MESSAGE = (
     "No new checkout was started: the payment for an earlier checkout in this "
@@ -298,6 +310,22 @@ def _resume_outcome(decision: Any) -> str:
     return outcome if outcome in _RESUME_OUTCOMES else "not_completed"
 
 
+def _resumed_payment_intent_id(decision: Any) -> str | None:
+    """Return the payment intent the app's result is for, or None if it didn't say."""
+    if not isinstance(decision, dict) or decision.get("payment_intent_id") is None:
+        return None
+    return str(decision["payment_intent_id"]).strip() or None
+
+
+def lift_paid_hold(state: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Allow checkouts again at the start of a run, after one was paid in the last run.
+
+    Called from the middleware's ``before_agent`` hook, which runs when the agent is
+    invoked with new input, not when a paused run resumes.
+    """
+    return {PAID_IN_RUN_STATE_KEY: False} if state.get(PAID_IN_RUN_STATE_KEY) else None
+
+
 def _read_for_model(
     middleware: Any, payment_intent_id: str
 ) -> tuple[dict[str, Any] | None, dict[str, str] | None]:
@@ -444,8 +472,9 @@ def make_create_checkout_tool(middleware: Any) -> BaseTool:
         outcome of the checkout that was started.
 
         Returns:
-            ``checkouts`` with updated outcomes, and ``stop``: a result for the model
-            that stops the new checkout, or ``None`` to go on.
+            ``checkouts`` with updated outcomes; ``stop``: a result for the model that
+            stops the new checkout, or ``None`` to go on; and ``paid``: whether an
+            earlier checkout turned out to be paid.
         """
         checkouts = dict(checkouts)
         for payment_intent_id, recorded in list(checkouts.items()):
@@ -462,25 +491,36 @@ def make_create_checkout_tool(middleware: Any) -> BaseTool:
             summary = {k: v for k, v in earlier.items() if k != "error"}
             if earlier["outcome"] == "completed":
                 stop = {"error": _EARLIER_PAID_MESSAGE, "earlierCheckout": summary}
-                return {"checkouts": checkouts, "stop": stop}
+                return {"checkouts": checkouts, "stop": stop, "paid": True}
             if earlier["outcome"] == "unknown":
                 stop = {
                     "error": _EARLIER_UNCONFIRMED_MESSAGE,
                     "earlierCheckout": summary,
                 }
-                return {"checkouts": checkouts, "stop": stop}
-        return {"checkouts": checkouts, "stop": None}
+                return {"checkouts": checkouts, "stop": stop, "paid": False}
+        return {"checkouts": checkouts, "stop": None, "paid": False}
 
     def reply(
-        runtime: ToolRuntime, result: dict[str, Any], checkouts: dict[str, str]
+        runtime: ToolRuntime,
+        result: dict[str, Any],
+        checkouts: dict[str, str],
+        *,
+        paid: bool = False,
     ) -> Command:
-        """Return the result to the model and record checkout outcomes in state."""
+        """Return the result to the model and record checkout outcomes in state.
+
+        When ``paid``, a checkout was paid in this run, so ``create_checkout`` refuses
+        another one until the agent is invoked again with new input.
+        """
         message = ToolMessage(
             content=json.dumps(result, ensure_ascii=False),
             name="create_checkout",
             tool_call_id=runtime.tool_call_id,
         )
-        return Command(update={CHECKOUTS_STATE_KEY: checkouts, "messages": [message]})
+        update: dict[str, Any] = {CHECKOUTS_STATE_KEY: checkouts, "messages": [message]}
+        if paid:
+            update[PAID_IN_RUN_STATE_KEY] = True
+        return Command(update=update)
 
     @tool
     def create_checkout(
@@ -500,6 +540,7 @@ def make_create_checkout_tool(middleware: Any) -> BaseTool:
             paymentIntentId, status and amounts. Only "completed" means the buyer paid.
             "unknown" means the buyer may have been charged: don't start another
             checkout. While a checkout is unknown, this refuses to start a new one.
+            After a checkout is paid, this refuses another until the buyer asks again.
         """
         if not items:
             return {
@@ -510,13 +551,19 @@ def make_create_checkout_tool(middleware: Any) -> BaseTool:
                 "error": "Only one checkout can run at a time. "
                 "Put every item in a single create_checkout call."
             }
+        # A checkout was paid in this run. Another one now would be for an order the
+        # buyer didn't ask for, which they could also pay.
+        if runtime.state.get(PAID_IN_RUN_STATE_KEY):
+            return {"error": _PAID_HOLD_MESSAGE}
 
         rechecked = recheck_unconfirmed(
             dict(runtime.state.get(CHECKOUTS_STATE_KEY) or {})
         ).result()
         checkouts: dict[str, str] = rechecked["checkouts"]
         if rechecked["stop"] is not None:
-            return reply(runtime, rechecked["stop"], checkouts)
+            return reply(
+                runtime, rechecked["stop"], checkouts, paid=bool(rechecked.get("paid"))
+            )
 
         try:
             create_token = _tool_call_token(config, runtime, "create")
@@ -547,9 +594,31 @@ def make_create_checkout_tool(middleware: Any) -> BaseTool:
         )
 
         reported = _resume_outcome(decision)
+        resumed_for = _resumed_payment_intent_id(decision)
+        if resumed_for is not None and resumed_for != payment_intent_id:
+            # The result is for another checkout, for example one that was paused when
+            # a new message started this one. Applying it here could report the wrong
+            # payment, and the other ID can't be confirmed to be from this thread, so
+            # nothing is settled or cancelled. This checkout is recorded as unconfirmed,
+            # so the next checkout reads it again before it starts. A reported payment
+            # for the other checkout still holds back another checkout in this run.
+            logger.warning(
+                "Resumed with a result for payment intent %s while payment intent %s "
+                "was paused; not applying it",
+                resumed_for,
+                payment_intent_id,
+            )
+            checkouts[payment_intent_id] = "unknown"
+            return reply(
+                runtime,
+                unknown(payment_intent_id),
+                checkouts,
+                paid=reported == "completed",
+            )
+
         result = settle(payment_intent_id, reported)
         checkouts[payment_intent_id] = _recorded_outcome(result["outcome"], reported)
-        return reply(runtime, result, checkouts)
+        return reply(runtime, result, checkouts, paid=result["outcome"] == "completed")
 
     return create_checkout
 

@@ -1188,6 +1188,236 @@ class TestRetryAfterUnknown:
         assert "Do not start a new checkout" in result["error"]
 
 
+class TestNoSecondCheckoutForTheSameOrder:
+    """The buyer isn't shown a second checkout for an order they already paid, and a
+    result meant for one checkout is never applied to another."""
+
+    def test_paid_checkout_blocks_another_in_the_same_run(
+        self, client: MagicMock
+    ) -> None:
+        responses = [
+            tool_call("create_checkout", CART, "call_1"),
+            tool_call("create_checkout", CART, "call_2"),  # the model tries again
+            AIMessage("ok"),
+        ]
+        agent = _make_agent(_make_middleware(client), responses)
+        pause(agent)
+        reads(client, **PAID)
+        next_create_returns(client, OTHER_INTENT_ID)
+
+        out = agent.invoke(Command(resume={"status": "completed"}), THREAD)
+
+        assert not out.get("__interrupt__")
+        assert "may have been paid" in tool_result(out)["error"]
+        client.create_payment_intent.assert_called_once()
+
+    def test_earlier_checkout_found_paid_blocks_a_retry_in_the_same_run(
+        self, client: MagicMock
+    ) -> None:
+        responses = [
+            tool_call("create_checkout", CART, "call_1"),
+            AIMessage("ok"),
+            tool_call("create_checkout", CART, "call_2"),
+            tool_call("create_checkout", CART, "call_3"),  # retries after the stop
+            AIMessage("ok"),
+        ]
+        agent = _make_agent(_make_middleware(client), responses)
+        reads(client, **AT_PAYMENT_FORM)
+        pause(agent)
+        assert resume(agent, "completed")["outcome"] == "unknown"
+        reads(client, **PAID)  # the backend reconciled the payment
+        next_create_returns(client, OTHER_INTENT_ID)
+
+        out = say(agent, "try again")
+
+        assert not out.get("__interrupt__")
+        assert "may have been paid" in tool_result(out)["error"]
+        client.create_payment_intent.assert_called_once()
+
+    def test_new_buyer_message_allows_another_checkout(self, client: MagicMock) -> None:
+        responses = [
+            tool_call("create_checkout", CART, "call_1"),
+            AIMessage("Paid!"),
+            tool_call("create_checkout", CART, "call_2"),
+            AIMessage("ok"),
+        ]
+        agent = _make_agent(_make_middleware(client), responses)
+        pause(agent)
+        reads(client, **PAID)
+        assert resume(agent, "completed")["outcome"] == "completed"
+        next_create_returns(client, OTHER_INTENT_ID)
+
+        out = say(agent, "I'd like one more")
+
+        assert out["__interrupt__"][0].value["payment_intent_id"] == OTHER_INTENT_ID
+
+    async def test_new_buyer_message_allows_another_checkout_async(
+        self, client: MagicMock
+    ) -> None:
+        responses = [
+            tool_call("create_checkout", CART, "call_1"),
+            AIMessage("Paid!"),
+            tool_call("create_checkout", CART, "call_2"),
+            AIMessage("ok"),
+        ]
+        agent = _make_agent(_make_middleware(client), responses)
+        await agent.ainvoke({"messages": [{"role": "user", "content": "buy"}]}, THREAD)
+        reads(client, **PAID)
+        await agent.ainvoke(Command(resume={"status": "completed"}), THREAD)
+        next_create_returns(client, OTHER_INTENT_ID)
+
+        out = await agent.ainvoke(
+            {"messages": [{"role": "user", "content": "one more"}]}, THREAD
+        )
+
+        assert out["__interrupt__"][0].value["payment_intent_id"] == OTHER_INTENT_ID
+
+    def test_new_run_without_a_buyer_message_allows_another_checkout(
+        self, client: MagicMock
+    ) -> None:
+        """For example, runs the app starts itself."""
+        responses = [
+            tool_call("create_checkout", CART, "call_1"),
+            AIMessage("Paid!"),
+            tool_call("create_checkout", CART, "call_2"),
+            AIMessage("ok"),
+        ]
+        agent = _make_agent(_make_middleware(client), responses)
+        app_input = {"messages": [{"role": "system", "content": "Check out the cart."}]}
+        agent.invoke(app_input, THREAD)
+        reads(client, **PAID)
+        assert resume(agent, "completed")["outcome"] == "completed"
+        next_create_returns(client, OTHER_INTENT_ID)
+
+        out = agent.invoke(app_input, THREAD)
+
+        assert out["__interrupt__"][0].value["payment_intent_id"] == OTHER_INTENT_ID
+
+    def test_unpaid_checkout_allows_a_retry_in_the_same_run(
+        self, client: MagicMock
+    ) -> None:
+        responses = [
+            tool_call("create_checkout", CART, "call_1"),
+            tool_call("create_checkout", CART, "call_2"),
+            AIMessage("ok"),
+        ]
+        agent = _make_agent(_make_middleware(client), responses)
+        pause(agent)
+        next_create_returns(client, OTHER_INTENT_ID)
+
+        out = agent.invoke(Command(resume={"status": "cancelled"}), THREAD)
+
+        assert out["__interrupt__"][0].value["payment_intent_id"] == OTHER_INTENT_ID
+
+    @pytest.mark.parametrize("payment_intent_id", [INTENT_ID, f" {INTENT_ID} ", ""])
+    def test_result_for_this_checkout_is_applied(
+        self, client: MagicMock, payment_intent_id: str
+    ) -> None:
+        """An empty ID counts as no ID."""
+        agent = checkout_agent(_make_middleware(client))
+        pause(agent)
+        reads(client, **PAID)
+
+        result = resume(
+            agent, {"status": "completed", "payment_intent_id": payment_intent_id}
+        )
+
+        assert result["outcome"] == "completed"
+
+    @pytest.mark.parametrize("status", ["completed", "cancelled"])
+    def test_result_for_another_checkout_is_not_applied(
+        self, client: MagicMock, status: str
+    ) -> None:
+        """For example, a checkout paused before a new message started this one. A
+        "cancelled" meant for it must not cancel this one, which the buyer may be
+        paying, and a "completed" must not report this one as paid. The other ID may
+        be from another thread, so it isn't recorded here either."""
+        agent = checkout_agent(_make_middleware(client))
+        pause(agent)
+        reads(client, **AT_PAYMENT_FORM)
+
+        result = resume(agent, {"status": status, "payment_intent_id": OTHER_INTENT_ID})
+
+        assert result["outcome"] == "unknown"
+        assert result["paymentIntentId"] == INTENT_ID
+        client.get_payment_intent.assert_not_called()
+        client.cancel_payment_intent.assert_not_called()
+        checkouts = agent.get_state(THREAD).values["agentcore_payments_checkouts"]
+        assert checkouts == {INTENT_ID: "unknown"}
+
+    def test_payment_for_a_checkout_left_open_holds_a_retry(
+        self, client: MagicMock
+    ) -> None:
+        """A new message starts a second checkout while the first is paused, then the
+        buyer pays the first. Its result isn't applied to the second checkout, and the
+        model can't start a third in that run."""
+        responses = [
+            tool_call("create_checkout", CART, "call_1"),
+            tool_call("create_checkout", CART, "call_2"),  # after the new message
+            tool_call("create_checkout", CART, "call_3"),  # the model retries
+            AIMessage("ok"),
+        ]
+        agent = _make_agent(_make_middleware(client), responses)
+        pause(agent)
+        next_create_returns(client, OTHER_INTENT_ID)
+        second = say(agent, "check out again")
+        assert second["__interrupt__"][0].value["payment_intent_id"] == OTHER_INTENT_ID
+        reads(client, **AT_PAYMENT_FORM)
+
+        out = agent.invoke(
+            Command(resume={"status": "completed", "payment_intent_id": INTENT_ID}),
+            THREAD,
+        )
+
+        assert not out.get("__interrupt__")
+        assert "may have been paid" in tool_result(out)["error"]
+        assert client.create_payment_intent.call_count == 2
+        # The second checkout, which the buyer may still pay, isn't cancelled.
+        client.cancel_payment_intent.assert_not_called()
+
+    def test_unpaid_result_for_another_checkout_does_not_hold_a_retry(
+        self, client: MagicMock
+    ) -> None:
+        responses = [
+            tool_call("create_checkout", CART, "call_1"),
+            tool_call("create_checkout", CART, "call_2"),
+            AIMessage("ok"),
+        ]
+        agent = _make_agent(_make_middleware(client), responses)
+        pause(agent)
+        reads(client, status="CANCELLED")
+        next_create_returns(client, OTHER_INTENT_ID)
+
+        out = agent.invoke(
+            Command(resume={"status": "cancelled", "payment_intent_id": "x"}), THREAD
+        )
+
+        assert out["__interrupt__"][0].value["payment_intent_id"] == OTHER_INTENT_ID
+
+    def test_paused_checkout_is_read_before_a_new_one(self, client: MagicMock) -> None:
+        """After a result for another checkout, the paused one is read again, and the
+        other one is never read or cancelled."""
+        responses = [
+            tool_call("create_checkout", CART, "call_1"),
+            AIMessage("ok"),
+            tool_call("create_checkout", CART, "call_2"),
+            AIMessage("ok"),
+        ]
+        agent = _make_agent(_make_middleware(client), responses)
+        pause(agent)
+        resume(agent, {"status": "cancelled", "payment_intent_id": OTHER_INTENT_ID})
+        reads(client, **PAID)
+
+        result = tool_result(say(agent, "did it go through?"))
+
+        assert "has been paid" in result["error"]
+        assert result["earlierCheckout"]["paymentIntentId"] == INTENT_ID
+        reads_made = client.get_payment_intent.call_args_list
+        assert {c.kwargs["paymentIntentId"] for c in reads_made} == {INTENT_ID}
+        client.cancel_payment_intent.assert_not_called()
+        client.create_payment_intent.assert_called_once()
+
+
 def status_agent(client: MagicMock, *payment_intent_ids: str) -> Any:
     """An agent that checks out, then asks for the status of each payment ID."""
     responses = [tool_call("create_checkout", CART, "call_1"), AIMessage("ok")]
