@@ -6,6 +6,7 @@ focusing on checkpoint persistence, S3 offloading, TTL, state management, and hi
 """
 
 import logging
+import operator
 import os
 import random
 import string
@@ -15,9 +16,10 @@ from typing import Annotated, Literal, TypedDict
 import boto3
 import pytest
 from botocore.exceptions import ClientError
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
-from langgraph.types import Command
+from langgraph.types import Command, Send, interrupt
 
 from langgraph_checkpoint_aws import DynamoDBSaver
 
@@ -1059,6 +1061,53 @@ def test_subgraph_execution_with_checkpoints(checkpoint_saver, thread_id):
         assert len(history) > 0, "Should create checkpoints"
         assert len(history) >= 5, f"Expected at least 5 checkpoints, got {len(history)}"
 
+    finally:
+        cleanup_thread_resources(checkpoint_saver, thread_id)
+
+
+class FanOutState(TypedDict):
+    results: Annotated[list, operator.add]
+
+
+def test_pending_writes_keep_order_past_ten_sends(checkpoint_saver, thread_id):
+    """A task's 12 Sends, saved as pending writes next to an interrupt, keep order.
+
+    The write items' sort keys hold the write index as a string, so DynamoDB
+    returns idx 10 and 11 before 2. On resume the Sends must still run in the
+    same order as with InMemorySaver.
+    """
+
+    def router(state: FanOutState) -> Command:
+        return Command(goto=[Send("worker", {"i": i}) for i in range(12)])
+
+    def worker(state: dict) -> dict:
+        return {"results": [state["i"]]}
+
+    def ask(state: FanOutState) -> dict:
+        interrupt("continue?")
+        return {}
+
+    def build(saver):
+        graph = StateGraph(FanOutState)
+        graph.add_node("router", router)
+        graph.add_node("worker", worker)
+        graph.add_node("ask", ask)
+        graph.add_edge(START, "router")
+        graph.add_edge(START, "ask")
+        graph.add_edge("worker", END)
+        graph.add_edge("ask", END)
+        return graph.compile(checkpointer=saver)
+
+    def run(saver, tid):
+        app = build(saver)
+        config = {"configurable": {"thread_id": tid}}
+        app.invoke({"results": []}, config)
+        return app.invoke(Command(resume="yes"), config)["results"]
+
+    try:
+        expected = run(InMemorySaver(), thread_id)
+        assert expected == list(range(12))
+        assert run(checkpoint_saver, thread_id) == expected
     finally:
         cleanup_thread_resources(checkpoint_saver, thread_id)
 
