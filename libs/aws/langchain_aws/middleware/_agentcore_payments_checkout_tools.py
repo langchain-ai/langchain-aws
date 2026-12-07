@@ -66,10 +66,12 @@ _UNVERIFIED_MESSAGE = (
     "the store needs to confirm the payment."
 )
 
-# Statuses in which the buyer can still pay.
+# Statuses cancelled before the model hears the order is unpaid. The buyer can still
+# pay a CREATED or INITIATED intent, and a declined one is not final.
 _OPEN_STATUSES = {
     PaymentIntentStatus.CREATED.value,
     PaymentIntentStatus.INITIATED.value,
+    PaymentIntentStatus.PAYMENT_DECLINED.value,
 }
 
 # The only statuses reported to the model as unpaid. Any other status that isn't paid

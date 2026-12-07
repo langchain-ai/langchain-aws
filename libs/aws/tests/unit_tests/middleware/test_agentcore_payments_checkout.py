@@ -298,6 +298,9 @@ class TestConfig:
         _make_config(price_resolver=Resolver())
         _make_config(price_resolver=functools.partial(price_cart))
 
+    def test_repr_hides_the_bearer_token(self) -> None:
+        assert "secret-jwt" not in repr(_make_config(bearer_token="secret-jwt"))
+
     def test_user_id_is_optional_only_with_bearer_auth(self) -> None:
         # The service rejects SigV4 payment-intent calls that carry no userId.
         assert _make_config(user_id=None, bearer_token="jwt").user_id is None
@@ -704,6 +707,7 @@ class TestCreateCheckoutFlow:
             ("cancelled", "CREATED", service_error()),
             ("completed", "CREATED", PARTNER_CONFLICT),
             ("cancelled", "CREATED", ReadTimeoutError(endpoint_url="https://example")),
+            ("completed", "PAYMENT_DECLINED", service_error()),
         ],
     )
     def test_cancel_that_fails_is_unknown(
@@ -726,6 +730,22 @@ class TestCreateCheckoutFlow:
         assert "Do not start a new checkout" in result["error"]
         assert "store needs to confirm" in result["error"]
         assert "arn:aws" not in json.dumps(result)
+        client.cancel_payment_intent.assert_called_once()
+
+    @pytest.mark.parametrize(
+        ("value", "outcome"), [("completed", "failed"), ("cancelled", "cancelled")]
+    )
+    def test_declined_payment_is_cancelled(
+        self, client: MagicMock, value: str, outcome: str
+    ) -> None:
+        """A declined intent is not final, so it is cancelled before it's reported."""
+        reads(client, status="PAYMENT_DECLINED", approval="BUYER_APPROVAL_CONFIRMED")
+        agent = checkout_agent(_make_middleware(client))
+
+        pause(agent)
+        result = resume(agent, value)
+
+        assert result["outcome"] == outcome and result["status"] == "CANCELLED"
         client.cancel_payment_intent.assert_called_once()
 
     @pytest.mark.parametrize("value", ["completed", "cancelled"])

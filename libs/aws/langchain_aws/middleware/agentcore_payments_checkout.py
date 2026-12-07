@@ -9,7 +9,7 @@ import functools
 import inspect
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 try:
@@ -126,7 +126,7 @@ class AgentCorePaymentsCheckoutConfig:
     user_id: str | None = None
     region: str | None = None
     agent_name: str | None = None
-    bearer_token: str | None = None
+    bearer_token: str | None = field(default=None, repr=False)
     token_provider: Callable[[], str] | None = None
 
     def __post_init__(self) -> None:
@@ -291,11 +291,12 @@ class AgentCorePaymentsCheckoutMiddleware(AgentMiddleware):
 class AgentCorePaymentsCheckoutBackend:
     """Start, authorize and capture checkout payments from your backend.
 
-    AgentCore Payments lets only the merchant's backend initiate, authorize and capture
-    a payment intent, so these calls are not tools. Give this class credentials the
-    agent can't use: a ``boto3_session`` for a backend IAM role, or with JWT auth its
-    own ``bearer_token`` or ``token_provider`` (otherwise it uses the config's). Never
-    expose its methods as tools, and never pass their results to the agent or log them.
+    Initiating, authorizing and capturing move money, so these calls are not tools.
+    AgentCore does not restrict them to your backend; your credentials do. Give this
+    class credentials the agent can't use: a ``boto3_session`` for a backend IAM
+    role, or with JWT auth its own ``bearer_token`` or ``token_provider`` (otherwise
+    it uses the config's). Never expose its methods as tools, and never pass their
+    results to the agent or log them.
 
     Example:
         ```python
@@ -407,7 +408,7 @@ class AgentCorePaymentsCheckoutBackend:
         """Capture the rest of a ``"FUTURE"`` checkout, for example when it ships.
 
         Captures the remaining authorized amount. If the intent is already fully
-        captured, the last capture is returned without calling AgentCore, so a retry
+        captured, the last capture is returned without capturing again, so a retry
         after a capture that succeeded doesn't fail.
 
         Args:
