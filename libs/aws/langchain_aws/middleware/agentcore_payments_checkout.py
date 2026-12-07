@@ -30,6 +30,7 @@ try:
     from langchain_aws.middleware._agentcore_payments_checkout_tools import (
         CHECKOUT_INTERRUPT_TYPE,
         CheckoutItem,
+        CheckoutState,
         _capture_token,
         _derive_client_token,
         make_create_checkout_tool,
@@ -99,9 +100,11 @@ class AgentCorePaymentsCheckoutConfig:
             returns checkout details with at least ``totalAmount``; the middleware sets
             ``merchant``. A line item's ``amount`` is the price of one unit, and
             ``totalAmount`` must equal the sum of amount x quantity, plus shipping and
-            tax, minus discount. Raise ``ValueError`` to reject the cart; its message
-            goes to the model, and other errors get a generic message. This is the
-            only source of amounts, and it runs once per checkout.
+            tax, minus discount. Raise ``ValueError`` to reject the cart, for example
+            an unknown SKU or a quantity the store doesn't allow (the model sets
+            quantities); its message goes to the model, and other errors get a
+            generic message. This is the only source of amounts, and it runs once per
+            checkout.
         merchant_website: Merchant website shown to the buyer.
         capture_strategy: ``"INSTANT"`` (capture when the payment is authorized) or
             ``"FUTURE"`` (authorize now; your backend captures later).
@@ -239,6 +242,8 @@ class AgentCorePaymentsCheckoutMiddleware(AgentMiddleware):
         ```
     """
 
+    state_schema = CheckoutState  # type: ignore[assignment]
+
     def __init__(
         self,
         config: AgentCorePaymentsCheckoutConfig,
@@ -332,6 +337,19 @@ class AgentCorePaymentsCheckoutBackend:
                 config's. Mutually exclusive with ``bearer_token``.
         """
         self.config = config
+        own_token = bearer_token is not None or token_provider is not None
+        config_token = (
+            config.bearer_token is not None or config.token_provider is not None
+        )
+        # With a token in the config, the backend sends that token unless it gets its
+        # own, even with its own boto3_session.
+        if not own_token and (config_token or boto3_session is None):
+            logger.warning(
+                "AgentCorePaymentsCheckoutBackend has no credentials of its own: it "
+                "uses the config's token or the default AWS credentials, which the "
+                "agent may also use. Pass bearer_token or token_provider with token "
+                "auth, or boto3_session with IAM auth, to give it a separate identity."
+            )
         self.payment_manager = _make_payment_manager(
             config, boto3_session, bearer_token, token_provider
         )

@@ -1,8 +1,12 @@
 """Tools registered by ``AgentCorePaymentsCheckoutMiddleware``.
 
-Every tool returns a plain dict for the model. None of them returns the Buyer Approval
-URL or the payment provider's browser data: those reach the buyer's browser through the
+Every tool returns a dict for the model. None of them returns the Buyer Approval URL or
+the payment provider's browser data: those reach the buyer's browser through the
 merchant's backend, never through the agent. Results use the service's field names.
+
+``create_checkout`` also records each checkout's outcome in the agent's state, so the
+tools can refuse a second checkout while an earlier one is unconfirmed, and only read
+payments started in the same conversation.
 
 Service errors are never returned to the model; the model gets fixed messages.
 """
@@ -15,7 +19,7 @@ import logging
 import re
 from collections.abc import Mapping
 from decimal import Decimal
-from typing import Any
+from typing import Annotated, Any, NotRequired
 
 from bedrock_agentcore.payments.constants import (
     CaptureStatus,
@@ -24,15 +28,35 @@ from bedrock_agentcore.payments.constants import (
 )
 from bedrock_agentcore.payments.manager import PaymentError
 from botocore.exceptions import BotoCoreError
+from langchain.agents.middleware import AgentState
+from langchain.agents.middleware.types import PrivateStateAttr
 from langchain.tools import ToolRuntime, tool
+from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
 from langgraph.func import task
-from langgraph.types import interrupt
+from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
 
 CHECKOUT_INTERRUPT_TYPE = "agentcore_payments_checkout"
+
+# State key: payment intent ID -> the outcome last reported for it in this thread.
+CHECKOUTS_STATE_KEY = "agentcore_payments_checkouts"
+
+
+def _merge_checkouts(
+    current: dict[str, str] | None, update: dict[str, str] | None
+) -> dict[str, str]:
+    return {**(current or {}), **(update or {})}
+
+
+class CheckoutState(AgentState):
+    """Agent state with the outcome of each checkout started in the thread."""
+
+    agentcore_payments_checkouts: NotRequired[
+        Annotated[dict[str, str], PrivateStateAttr, _merge_checkouts]
+    ]
 
 
 class CheckoutItem(BaseModel):
@@ -56,6 +80,20 @@ _INVALID_ID_MESSAGE = (
     "Use the payment_intent_id returned by create_checkout."
 )
 _NOT_FOUND_MESSAGE = "No payment was found with that payment_intent_id."
+_OTHER_THREAD_MESSAGE = (
+    "That payment was not started in this conversation. "
+    "Use a payment_intent_id that create_checkout returned here."
+)
+_EARLIER_PAID_MESSAGE = (
+    "No new checkout was started: an earlier checkout in this conversation has been "
+    "paid. Tell the buyer. Don't start another checkout in this turn; start one only "
+    "if the buyer then asks to buy more."
+)
+_EARLIER_UNCONFIRMED_MESSAGE = (
+    "No new checkout was started: the payment for an earlier checkout in this "
+    "conversation is still unconfirmed, and the buyer may have been charged. "
+    "The store needs to confirm that payment first."
+)
 _READ_FAILED_MESSAGE = (
     "The payment could not be read because of a payment service error. "
     "Try again shortly."
@@ -348,7 +386,13 @@ def make_create_checkout_tool(middleware: Any) -> BaseTool:
         paid or is paying, so it is unknown. Only CANCELLED and FAILED intents are
         reported as unpaid.
         """
-        intent, _ = _read_for_model(middleware, payment_intent_id)
+        try:
+            intent, _ = _read_for_model(middleware, payment_intent_id)
+        except Exception:
+            # An error the payments client doesn't wrap. Reporting unknown keeps the
+            # run from failing after the buyer may have paid.
+            logger.exception("Could not read payment intent %s", payment_intent_id)
+            intent = None
         if intent is None:
             return unknown(payment_intent_id)
         if _is_paid(intent, config.capture_strategy):
@@ -368,17 +412,60 @@ def make_create_checkout_tool(middleware: Any) -> BaseTool:
                 user_id=config.user_id,
                 client_token=_derive_client_token(config, payment_intent_id, "cancel"),
             )
-        except _SERVICE_ERRORS as e:
+        except Exception as e:
             logger.warning(
                 "Could not cancel the payment intent (%s): %s", _error_code(e), e
             )
             return unknown(payment_intent_id, intent)
         return not_completed(outcome, cancelled)
 
+    @task
+    def recheck_unconfirmed(checkouts: dict[str, str]) -> dict[str, Any]:
+        """Settle earlier checkouts in the thread that ended unknown.
+
+        A buyer who hears that a payment is unconfirmed may ask to try again. Starting
+        a second checkout then could charge them twice, so each unknown checkout is
+        read again first, and cancelled if it is still open and unpaid. Running as a
+        task means a resumed run reuses this result: reading the earlier payments
+        again could fail and drop the outcome of the checkout that was started.
+
+        Returns:
+            ``checkouts`` with updated outcomes, and ``stop``: a result for the model
+            that stops the new checkout, or ``None`` to go on.
+        """
+        checkouts = dict(checkouts)
+        for payment_intent_id, outcome in list(checkouts.items()):
+            if outcome != "unknown":
+                continue
+            earlier = settle(payment_intent_id, "cancelled")
+            checkouts[payment_intent_id] = earlier["outcome"]
+            summary = {k: v for k, v in earlier.items() if k != "error"}
+            if earlier["outcome"] == "completed":
+                stop = {"error": _EARLIER_PAID_MESSAGE, "earlierCheckout": summary}
+                return {"checkouts": checkouts, "stop": stop}
+            if earlier["outcome"] == "unknown":
+                stop = {
+                    "error": _EARLIER_UNCONFIRMED_MESSAGE,
+                    "earlierCheckout": summary,
+                }
+                return {"checkouts": checkouts, "stop": stop}
+        return {"checkouts": checkouts, "stop": None}
+
+    def reply(
+        runtime: ToolRuntime, result: dict[str, Any], checkouts: dict[str, str]
+    ) -> Command:
+        """Return the result to the model and record checkout outcomes in state."""
+        message = ToolMessage(
+            content=json.dumps(result, ensure_ascii=False),
+            name="create_checkout",
+            tool_call_id=runtime.tool_call_id,
+        )
+        return Command(update={CHECKOUTS_STATE_KEY: checkouts, "messages": [message]})
+
     @tool
     def create_checkout(
         items: list[CheckoutItem], runtime: ToolRuntime
-    ) -> dict[str, Any]:
+    ) -> dict[str, Any] | Command:
         """Check out the cart; the buyer then approves and pays in their browser.
 
         Give SKUs and quantities only; prices come from the store's catalog. Put every
@@ -392,7 +479,7 @@ def make_create_checkout_tool(middleware: Any) -> BaseTool:
             The outcome ("completed", "cancelled", "failed", "unknown", ...) with
             paymentIntentId, status and amounts. Only "completed" means the buyer paid.
             "unknown" means the buyer may have been charged: don't start another
-            checkout.
+            checkout. While a checkout is unknown, this refuses to start a new one.
         """
         if not items:
             return {
@@ -404,17 +491,24 @@ def make_create_checkout_tool(middleware: Any) -> BaseTool:
                 "Put every item in a single create_checkout call."
             }
 
+        rechecked = recheck_unconfirmed(
+            dict(runtime.state.get(CHECKOUTS_STATE_KEY) or {})
+        ).result()
+        checkouts: dict[str, str] = rechecked["checkouts"]
+        if rechecked["stop"] is not None:
+            return reply(runtime, rechecked["stop"], checkouts)
+
         try:
             create_token = _tool_call_token(config, runtime, "create")
         except ValueError as e:
-            return {"error": str(e)}
+            return reply(runtime, {"error": str(e)}, checkouts)
 
         started = start_checkout(
             [item.model_dump() for item in items], create_token
         ).result()
         if "payment_intent_id" not in started:
             # The cart couldn't be priced, or the intent couldn't be created.
-            return started
+            return reply(runtime, started, checkouts)
         payment_intent_id = started["payment_intent_id"]
         checkout_details = started["checkout_details"]
 
@@ -432,7 +526,9 @@ def make_create_checkout_tool(middleware: Any) -> BaseTool:
             }
         )
 
-        return settle(payment_intent_id, _resume_outcome(decision))
+        result = settle(payment_intent_id, _resume_outcome(decision))
+        checkouts[payment_intent_id] = result["outcome"]
+        return reply(runtime, result, checkouts)
 
     return create_checkout
 
@@ -441,15 +537,26 @@ def make_get_payment_intent_tool(middleware: Any) -> BaseTool:
     """Create the get_payment_intent tool."""
 
     @tool
-    def get_payment_intent(payment_intent_id: str) -> dict[str, Any]:
+    def get_payment_intent(
+        payment_intent_id: str, runtime: ToolRuntime
+    ) -> dict[str, Any]:
         """Look up the current status, amounts and captures of a payment.
 
         Args:
-            payment_intent_id: The payment_intent_id returned by create_checkout.
+            payment_intent_id: A payment_intent_id that create_checkout returned in
+                this conversation.
 
         Returns:
             The payment's status and amounts, or an error message.
         """
+        # Only payments started in this thread, so a payment ID from elsewhere (for
+        # example, injected into the conversation) never reveals another order.
+        checkouts = runtime.state.get(CHECKOUTS_STATE_KEY) or {}
+        if (
+            _PAYMENT_INTENT_ID_PATTERN.fullmatch(payment_intent_id or "")
+            and payment_intent_id not in checkouts
+        ):
+            return {"error": _OTHER_THREAD_MESSAGE}
         intent, error = _read_for_model(middleware, payment_intent_id)
         if intent is None:
             return error or {"error": _READ_FAILED_MESSAGE}
