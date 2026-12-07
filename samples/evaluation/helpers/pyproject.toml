@@ -11,6 +11,6 @@ dependencies = [
     "playwright<1.65",
     "deepagents>=0.7.13",
     "bedrock-agentcore>=1.27.0",
-    "aws-opentelemetry-distro>=0.21.0",
+    "aws-opentelemetry-distro>=0.23.0",
     "opentelemetry-instrumentation-langchain>=0.55.0",
 ]

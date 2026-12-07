@@ -55,7 +55,8 @@ evaluation API. Start there if you only have a few minutes.
 6. **A generated fix is a hypothesis.** `FailureAnalysis` named the loop, but the
    recommendation optimizes `GoalSuccessRate` and rewrote something else: in one run its
    treatment still hit the recursion limit in 5 of 5 sessions, while the human fix
-   completed 9 of 9 against a control that completed 0 of 3.
+   completed 9 of 9 against a control that completed 0 of 3. In a later run the human fix
+   also cost about 19% less per session by AgentCore's estimate ($1.14 against $1.40).
 7. **A complete-looking answer can be invented.** A multi-dimension judge asks, in one
    call, whether the figures were read from the filing or recalled, which no built-in
    evaluator checks.
@@ -140,9 +141,19 @@ agent stays on the AgentCore path.
 
 Each of these cost real debugging time and is called out in the notebook where it lands.
 
-- **Spans go to `aws/spans`**, not the agent's own log group, even with
-  `UNIFIED_TRACES_DESTINATION_ENABLED=true`. Reading the wrong group returns zero spans,
-  which looks exactly like an agent that emitted nothing.
+- **Spans land in one of two log groups.** Runtimes created since July 2026 write them to
+  the runtime's own log group, older ones to `aws/spans`. Reading the wrong group returns
+  zero spans, which looks exactly like an agent that emitted nothing, so the helpers read
+  both.
+- **A Deep Agents session can be too large to evaluate.** About 3,000 spans, mostly one per
+  middleware hook per model call. `FailureAnalysis` rejects sessions over 250,000 input
+  tokens, and dataset generation reports `SESSION_TOO_LARGE`. The looping sessions hit this
+  first.
+- **The A/B test's own analysis can include an earlier test** on the same gateway, so
+  notebook 3 computes each arm from that test's per-session results.
+- **Playwright 1.65's aarch64 driver needs `libatomic.so.1`**, which AgentCore Runtime does
+  not have, so every browser call fails and the agent answers from memory.
+  `helpers/pyproject.toml` pins `playwright<1.65` for the deployed agent.
 - **`Builtin.TrajectoryExactOrderMatch` is unusable for a fan-out agent.** It requires an
   exact length match, three against thirteen here.
 - **`list_files` from `langchain-aws` returns `""`** for a directory that has files, so it
@@ -160,6 +171,9 @@ Each of these cost real debugging time and is called out in the notebook where i
 - **These three companies do not share a fiscal calendar.** Datadog closes in December,
   Snowflake and MongoDB in January, so a comparison that hides the period ends is
   misleading even when every number in it is correct. One check grades that disclosure.
+- **Evaluations that return nothing**, or errors such as `LogEventMissingException`, have a
+  [diagnostic skill](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/diagnose-evaluation-issues.html)
+  you can load into a coding assistant.
 - **SEC asks for a descriptive `User-Agent`** on automated requests to `sec.gov`. The
   browser sends its own, so the notebooks are unaffected, but a script that fetches these
   URLs directly should set one.
