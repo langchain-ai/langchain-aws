@@ -241,11 +241,6 @@ CART = {"items": [{"sku": "SKU-TSHIRT", "quantity": 2}]}
 THREAD: Any = {"configurable": {"thread_id": "thread-1"}}
 
 
-# =============================================================================
-# Config validation
-# =============================================================================
-
-
 class TestConfig:
     """Config validation."""
 
@@ -308,11 +303,6 @@ class TestConfig:
         assert _make_config(user_id=None, bearer_token="jwt").user_id is None
         config = _make_config(user_id=None, token_provider=lambda: "jwt")
         assert config.user_id is None
-
-
-# =============================================================================
-# Middleware construction and helpers
-# =============================================================================
 
 
 class TestMiddleware:
@@ -498,10 +488,6 @@ class TestClientToken:
         assert count(self._runtime(messages=[message]), "create_checkout") == 2
         assert count(self._runtime(messages=[]), "create_checkout") == 1
 
-
-# =============================================================================
-# create_checkout through a real agent graph
-# =============================================================================
 
 PAID = {"status": "CAPTURED", "approval": "BUYER_APPROVAL_CONFIRMED"}
 # The buyer approved and the provider's payment form reached their browser. AgentCore
@@ -1009,11 +995,6 @@ class TestCreateCheckoutFlow:
             assert "SENTINEL" not in haystack
 
 
-# =============================================================================
-# get_payment_intent
-# =============================================================================
-
-
 class TestGetPaymentIntent:
     """The read-only status tool."""
 
@@ -1085,11 +1066,6 @@ class TestGetPaymentIntent:
         second = tool.invoke({"payment_intent_id": INTENT_ID})
         assert "payment service error" in second["error"]
         assert "arn:aws" not in second["error"]
-
-
-# =============================================================================
-# AgentCorePaymentsCheckoutBackend
-# =============================================================================
 
 
 class TestBackend:

@@ -1,11 +1,5 @@
 """Card checkout for LangChain agents through Amazon Bedrock AgentCore Payments.
 
-``AgentCorePaymentsMiddleware`` in ``bedrock-agentcore`` lets an agent pay for HTTP 402
-resources. This middleware lets an agent sell: it creates an AgentCore payment intent
-for a cart and pauses the agent while the buyer approves and pays in the browser. The
-merchant's backend starts and authorizes the payment with
-``AgentCorePaymentsCheckoutBackend``, then resumes the agent, which reports the result.
-
 Requires the ``payments`` extra: ``pip install -U "langchain-aws[payments]"``.
 """
 
@@ -101,27 +95,20 @@ class AgentCorePaymentsCheckoutConfig:
         payment_manager_arn: ARN of the payment manager.
         payment_connector_id: ID of the Stripe payment connector to charge through.
         merchant_name: Merchant name shown to the buyer in the approval widget.
-        price_resolver: Prices the cart. Receives the model's ``list[CheckoutItem]``
-            and returns checkout details:
-            ``{"totalAmount": {"value": "49.99", "currency": "USD"}}``, plus optional
-            ``lineItems``, ``amountBreakdown`` and other checkout fields such as
-            ``referenceId``; the middleware sets ``merchant``. A line item's ``amount``
-            is the price of one unit: the service rejects the checkout unless
-            ``totalAmount`` equals the sum of amount x quantity, plus shipping and tax,
-            minus discount. Raise ``ValueError`` to reject the cart (for example, an
-            unknown SKU); its message is returned to the model. Other exceptions, and a
-            result without a valid ``totalAmount``, are logged, and the model gets a
-            fixed message. This is the only place amounts come from. It runs once per
-            checkout, inside a durable task, so repricing while a buyer is paying
-            doesn't affect a checkout in progress.
+        price_resolver: Prices the cart. Takes the model's ``list[CheckoutItem]`` and
+            returns checkout details with at least ``totalAmount``; the middleware sets
+            ``merchant``. A line item's ``amount`` is the price of one unit, and
+            ``totalAmount`` must equal the sum of amount x quantity, plus shipping and
+            tax, minus discount. Raise ``ValueError`` to reject the cart; its message
+            goes to the model, and other errors get a generic message. This is the
+            only source of amounts, and it runs once per checkout.
         merchant_website: Merchant website shown to the buyer.
         capture_strategy: ``"INSTANT"`` (capture when the payment is authorized) or
             ``"FUTURE"`` (authorize now; your backend captures later).
-        user_id: Buyer identity, fixed for this middleware: create one middleware per
-            buyer. Required with IAM (SigV4) auth, where it is sent with every call and
-            only the same ``user_id`` can read or act on a payment intent. Not sent
-            with bearer auth, where the service reads the buyer from the token. The
-            model can't change it.
+        user_id: Buyer identity, fixed for this middleware, so create one per buyer.
+            Required with IAM (SigV4) auth, where only the same ``user_id`` can read or
+            act on a payment intent. Not sent with bearer auth, where the service reads
+            the buyer from the token.
         region: AWS Region of the payment manager.
         agent_name: Agent name sent with every call.
         bearer_token: Static JWT for CUSTOM_JWT auth. Mutually exclusive with
@@ -305,12 +292,10 @@ class AgentCorePaymentsCheckoutBackend:
     """Start, authorize and capture checkout payments from your backend.
 
     AgentCore Payments lets only the merchant's backend initiate, authorize and capture
-    a payment intent, so these calls are not tools. Give this class a ``boto3_session``
-    for a backend IAM role that the agent can't use. With bearer (JWT) auth, the
-    session's credentials don't authorize calls: pass the backend's own
-    ``bearer_token`` or ``token_provider``, or it uses the config's, the same credential
-    as the agent. Never register its methods as tools, and never pass their results to
-    the agent or log them.
+    a payment intent, so these calls are not tools. Give this class credentials the
+    agent can't use: a ``boto3_session`` for a backend IAM role, or with JWT auth its
+    own ``bearer_token`` or ``token_provider`` (otherwise it uses the config's). Never
+    expose its methods as tools, and never pass their results to the agent or log them.
 
     Example:
         ```python
