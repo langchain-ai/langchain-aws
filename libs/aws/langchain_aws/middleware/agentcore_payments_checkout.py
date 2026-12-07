@@ -12,6 +12,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from langchain_core._api.beta_decorator import beta
+
 try:
     from bedrock_agentcore.payments.constants import (
         BuyerApprovalStatus,
@@ -84,7 +86,7 @@ def _is_async_callable(func: Any) -> bool:
     )
 
 
-@dataclass
+@dataclass(kw_only=True)
 class AgentCorePaymentsCheckoutConfig:
     """Configuration for the checkout middleware and backend.
 
@@ -208,8 +210,12 @@ def _make_payment_manager(
         raise RuntimeError(msg) from e
 
 
+@beta()
 class AgentCorePaymentsCheckoutMiddleware(AgentMiddleware):
     """Middleware that lets a LangChain agent take card payments through AgentCore.
+
+    !!! warning "Beta"
+        This class is in beta. Its interface may change in a future release.
 
     Registers two tools: ``create_checkout`` and ``get_payment_intent``. The agent needs
     a checkpointer, because ``create_checkout`` pauses the run while the buyer pays.
@@ -293,8 +299,12 @@ class AgentCorePaymentsCheckoutMiddleware(AgentMiddleware):
         )
 
 
+@beta()
 class AgentCorePaymentsCheckoutBackend:
     """Start, authorize and capture checkout payments from your backend.
+
+    !!! warning "Beta"
+        This class is in beta. Its interface may change in a future release.
 
     Initiating, authorizing and capturing move money, so these calls are not tools.
     AgentCore does not restrict them to your backend; your credentials do. Give this

@@ -241,6 +241,14 @@ CART = {"items": [{"sku": "SKU-TSHIRT", "quantity": 2}]}
 THREAD: Any = {"configurable": {"thread_id": "thread-1"}}
 
 
+@pytest.mark.parametrize(
+    "cls", [AgentCorePaymentsCheckoutMiddleware, AgentCorePaymentsCheckoutBackend]
+)
+def test_marked_beta(cls: type) -> None:
+    """Marked beta, so instantiating it warns that the interface may change."""
+    assert (cls.__doc__ or "").startswith(".. beta::")
+
+
 class TestConfig:
     """Config validation."""
 
@@ -707,7 +715,7 @@ class TestCreateCheckoutFlow:
             ("cancelled", "CREATED", service_error()),
             ("completed", "CREATED", PARTNER_CONFLICT),
             ("cancelled", "CREATED", ReadTimeoutError(endpoint_url="https://example")),
-            ("completed", "PAYMENT_DECLINED", service_error()),
+            ("cancelled", "PAYMENT_DECLINED", service_error()),
         ],
     )
     def test_cancel_that_fails_is_unknown(
@@ -732,21 +740,27 @@ class TestCreateCheckoutFlow:
         assert "arn:aws" not in json.dumps(result)
         client.cancel_payment_intent.assert_called_once()
 
-    @pytest.mark.parametrize(
-        ("value", "outcome"), [("completed", "failed"), ("cancelled", "cancelled")]
-    )
-    def test_declined_payment_is_cancelled(
-        self, client: MagicMock, value: str, outcome: str
-    ) -> None:
+    def test_declined_payment_is_cancelled(self, client: MagicMock) -> None:
         """A declined intent is not final, so it is cancelled before it's reported."""
         reads(client, status="PAYMENT_DECLINED", approval="BUYER_APPROVAL_CONFIRMED")
         agent = checkout_agent(_make_middleware(client))
 
         pause(agent)
-        result = resume(agent, value)
+        result = resume(agent, "cancelled")
 
-        assert result["outcome"] == outcome and result["status"] == "CANCELLED"
+        assert result["outcome"] == "cancelled" and result["status"] == "CANCELLED"
         client.cancel_payment_intent.assert_called_once()
+
+    def test_declined_then_reported_paid_is_unknown(self, client: MagicMock) -> None:
+        """After a decline the buyer can pay with another card before it's recorded."""
+        reads(client, status="PAYMENT_DECLINED", approval="BUYER_APPROVAL_CONFIRMED")
+        agent = checkout_agent(_make_middleware(client))
+
+        pause(agent)
+        result = resume(agent, "completed")
+
+        assert result["outcome"] == "unknown"
+        client.cancel_payment_intent.assert_not_called()
 
     @pytest.mark.parametrize("value", ["completed", "cancelled"])
     @pytest.mark.parametrize("error", [service_error(), CONNECTION_DOWN])
