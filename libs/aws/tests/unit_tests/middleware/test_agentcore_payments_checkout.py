@@ -1032,7 +1032,15 @@ class TestRetryAfterUnknown:
     payment intent the buyer could also pay.
     """
 
-    def unknown_then_retry(self, client: MagicMock, retries: int = 1) -> Any:
+    def unknown_then_retry(
+        self, client: MagicMock, retries: int = 1, reported: str = "completed"
+    ) -> Any:
+        """Run a checkout that ends unknown, then script ``retries`` more checkouts.
+
+        With ``reported="completed"`` the page said the buyer paid, but AgentCore
+        hasn't recorded it. Otherwise the page said the buyer left, but cancelling was
+        refused while the buyer was paying.
+        """
         responses = [tool_call("create_checkout", CART, "call_1"), AIMessage("ok")]
         for n in range(retries):
             responses += [
@@ -1042,11 +1050,25 @@ class TestRetryAfterUnknown:
         agent = _make_agent(_make_middleware(client), responses)
         reads(client, **AT_PAYMENT_FORM)
         pause(agent)
-        assert resume(agent, "completed")["outcome"] == "unknown"
+        if reported != "completed":
+            client.cancel_payment_intent.side_effect = PARTNER_CONFLICT
+        assert resume(agent, reported)["outcome"] == "unknown"
+        client.cancel_payment_intent.side_effect = None
         return agent
 
-    def test_still_unconfirmed_refuses_a_new_checkout(self, client: MagicMock) -> None:
+    def test_reported_paid_is_never_cancelled(self, client: MagicMock) -> None:
+        """Until authorized, a paid intent reads INITIATED like an unpaid one."""
         agent = self.unknown_then_retry(client)
+
+        out = say(agent, "try again")
+
+        result = tool_result(out)
+        assert "still unconfirmed" in result["error"]
+        client.cancel_payment_intent.assert_not_called()
+        client.create_payment_intent.assert_called_once()
+
+    def test_still_unconfirmed_refuses_a_new_checkout(self, client: MagicMock) -> None:
+        agent = self.unknown_then_retry(client, reported="cancelled")
         client.cancel_payment_intent.side_effect = PARTNER_CONFLICT  # buyer paid
 
         out = say(agent, "try again")
@@ -1079,11 +1101,12 @@ class TestRetryAfterUnknown:
     def test_unpaid_and_open_is_cancelled_then_a_new_checkout_starts(
         self, client: MagicMock
     ) -> None:
-        agent = self.unknown_then_retry(client)
+        agent = self.unknown_then_retry(client, reported="cancelled")
         next_create_returns(client, OTHER_INTENT_ID)
 
-        out = say(agent, "try again")
+        out = say(agent, "try again")  # the buyer didn't pay, so cancelling works
 
+        assert client.cancel_payment_intent.call_count == 2
         sent = client.cancel_payment_intent.call_args.kwargs
         assert sent["paymentIntentId"] == INTENT_ID
         assert out["__interrupt__"][0].value["payment_intent_id"] == OTHER_INTENT_ID
@@ -1091,7 +1114,7 @@ class TestRetryAfterUnknown:
     def test_resuming_the_new_checkout_does_not_read_the_earlier_one_again(
         self, client: MagicMock
     ) -> None:
-        agent = self.unknown_then_retry(client)
+        agent = self.unknown_then_retry(client, reported="cancelled")
         next_create_returns(client, OTHER_INTENT_ID)
         say(agent, "try again")  # cancels the earlier intent, pauses the new one
 
@@ -1110,11 +1133,13 @@ class TestRetryAfterUnknown:
         checkouts = agent.get_state(THREAD).values["agentcore_payments_checkouts"]
         assert checkouts == {INTENT_ID: "cancelled", OTHER_INTENT_ID: "completed"}
 
+    @pytest.mark.parametrize("reported", ["completed", "cancelled"])
     @pytest.mark.parametrize("status", ["CANCELLED", "FAILED"])
     def test_closed_since_lets_a_new_checkout_start(
-        self, client: MagicMock, status: str
+        self, client: MagicMock, status: str, reported: str
     ) -> None:
-        agent = self.unknown_then_retry(client)
+        agent = self.unknown_then_retry(client, reported=reported)
+        client.cancel_payment_intent.reset_mock()
         next_create_returns(client, OTHER_INTENT_ID)
         reads(client, status=status)
 

@@ -51,6 +51,18 @@ def _merge_checkouts(
     return {**(current or {}), **(update or {})}
 
 
+# Stored in state for an unknown checkout whose page reported payment. Its intent may
+# be paid but not recorded yet, so a later checkout reads it without cancelling it.
+_UNKNOWN_AFTER_PAYMENT = "unknown_after_payment"
+
+
+def _recorded_outcome(outcome: str, reported: str) -> str:
+    """Return the outcome to store, keeping whether the page reported payment."""
+    if outcome == "unknown" and reported == "completed":
+        return _UNKNOWN_AFTER_PAYMENT
+    return outcome
+
+
 class CheckoutState(AgentState):
     """Agent state with the outcome of each checkout started in the thread."""
 
@@ -425,20 +437,28 @@ def make_create_checkout_tool(middleware: Any) -> BaseTool:
 
         A buyer who hears that a payment is unconfirmed may ask to try again. Starting
         a second checkout then could charge them twice, so each unknown checkout is
-        read again first, and cancelled if it is still open and unpaid. Running as a
-        task means a resumed run reuses this result: reading the earlier payments
-        again could fail and drop the outcome of the checkout that was started.
+        read again first, and cancelled if it is still open and unpaid. One the page
+        reported as paid is never cancelled: until the backend authorizes it, a paid
+        intent reads the same as an unpaid one. Running as a task means a resumed run
+        reuses this result: reading the earlier payments again could fail and drop the
+        outcome of the checkout that was started.
 
         Returns:
             ``checkouts`` with updated outcomes, and ``stop``: a result for the model
             that stops the new checkout, or ``None`` to go on.
         """
         checkouts = dict(checkouts)
-        for payment_intent_id, outcome in list(checkouts.items()):
-            if outcome != "unknown":
+        for payment_intent_id, recorded in list(checkouts.items()):
+            if recorded not in {"unknown", _UNKNOWN_AFTER_PAYMENT}:
                 continue
-            earlier = settle(payment_intent_id, "cancelled")
-            checkouts[payment_intent_id] = earlier["outcome"]
+            # Settling as paid reads the intent without cancelling it.
+            reported = (
+                "completed" if recorded == _UNKNOWN_AFTER_PAYMENT else "cancelled"
+            )
+            earlier = settle(payment_intent_id, reported)
+            checkouts[payment_intent_id] = _recorded_outcome(
+                earlier["outcome"], reported
+            )
             summary = {k: v for k, v in earlier.items() if k != "error"}
             if earlier["outcome"] == "completed":
                 stop = {"error": _EARLIER_PAID_MESSAGE, "earlierCheckout": summary}
@@ -526,8 +546,9 @@ def make_create_checkout_tool(middleware: Any) -> BaseTool:
             }
         )
 
-        result = settle(payment_intent_id, _resume_outcome(decision))
-        checkouts[payment_intent_id] = result["outcome"]
+        reported = _resume_outcome(decision)
+        result = settle(payment_intent_id, reported)
+        checkouts[payment_intent_id] = _recorded_outcome(result["outcome"], reported)
         return reply(runtime, result, checkouts)
 
     return create_checkout
