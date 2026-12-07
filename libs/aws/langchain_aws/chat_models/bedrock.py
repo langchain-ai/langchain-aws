@@ -1051,7 +1051,7 @@ class ChatBedrock(BaseChatModel, BedrockBase):
                 messages, stop=stop, run_manager=run_manager, **kwargs
             )
             return
-        provider = self._get_provider()
+        provider = self._get_format_provider()
         prompt: Optional[str] = None
         system: Optional[Union[str, List[Dict[str, Any]]]] = None
         formatted_messages: Optional[List[Dict[str, Any]]] = None
@@ -1177,9 +1177,9 @@ class ChatBedrock(BaseChatModel, BedrockBase):
         tool_calls: List[ToolCall] = []
         citations_enabled: Optional[bool] = None
         provider_stop_reason_code = self.provider_stop_reason_key_map.get(
-            self._get_provider(), "stop_reason"
+            self._get_format_provider(), "stop_reason"
         )
-        provider = self._get_provider()
+        provider = self._get_format_provider()
         if self.streaming:
             if provider == "anthropic":
                 stream_iter = self._stream(messages, stop, run_manager, **kwargs)

@@ -609,6 +609,15 @@ def test_openai_supports_tool_choice_values(
     assert chat_model.supports_tool_choice_values == expected_values
 
 
+@pytest.mark.parametrize("model", ["us.amazon.ergo-1.0", "global.amazon.ergo-1.0"])
+def test_amazon_ergo_supports_tool_choice_values(model: str) -> None:
+    chat_model = ChatBedrockConverse(model=model, region_name="us-east-1")
+    assert chat_model.supports_tool_choice_values == ("auto", "any", "tool")
+
+    bound = chat_model.bind_tools([GetWeather], tool_choice="any")
+    assert cast(RunnableBinding, bound).kwargs["tool_choice"] == {"any": {}}
+
+
 def test_deepseek_r1_no_tool_choice_support() -> None:
     chat_model = ChatBedrockConverse(model="deepseek.r1-v1:0", region_name="us-east-1")  # type: ignore[call-arg]
 
@@ -2178,6 +2187,8 @@ def test_get_base_model_strips_geo_prefix(model_id: str, base_model: str) -> Non
         ("us.meta.llama3-3-70b-instruct-v1:0", "tool_calling"),
         ("us.amazon.nova-lite-v1:0", False),
         ("us.amazon.nova-2-lite-v1:0", False),
+        ("us.amazon.ergo-1.0", False),
+        ("global.amazon.ergo-1.0", False),
         ("us.amazon.nonstreaming-model-v1:0", True),
         ("us.deepseek.r1-v1:0", "tool_calling"),
         ("deepseek.v3-v1:0", False),
@@ -6125,6 +6136,33 @@ def test_context_overflow_requires_validation_exception() -> None:
     with pytest.raises(ClientError) as exc_info:
         _handle_bedrock_error(error)
 
+    assert exc_info.value is error
+
+
+def test_handle_bedrock_error_numeric_code_reraises_original() -> None:
+    from botocore.exceptions import ClientError
+
+    from langchain_aws.chat_models.bedrock_converse import _handle_bedrock_error
+
+    response: Any = {
+        "Error": {"Code": 400, "Message": "Request rejected"},
+        "ResponseMetadata": {"HTTPStatusCode": 400},
+    }
+    error = ClientError(response, "Converse")
+
+    with pytest.raises(ClientError) as exc_info:
+        _handle_bedrock_error(error)
+    assert exc_info.value is error
+
+    client = mock.MagicMock()
+    client.converse.side_effect = error
+    llm = ChatBedrockConverse(
+        model="us.anthropic.claude-sonnet-5",
+        region_name="us-east-1",
+        client=client,
+    )
+    with pytest.raises(ClientError) as exc_info:
+        llm.invoke("hello")
     assert exc_info.value is error
 
 

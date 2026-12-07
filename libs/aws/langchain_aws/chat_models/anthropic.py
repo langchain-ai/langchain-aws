@@ -4,6 +4,7 @@ import os
 import warnings
 from collections.abc import Callable, Mapping, Sequence
 from functools import cached_property
+from operator import itemgetter
 from typing import Any, Literal, cast
 
 import anthropic
@@ -13,7 +14,11 @@ from anthropic import (
     AsyncAnthropicBedrock,
     AsyncAnthropicBedrockMantle,
 )
-from langchain_anthropic.chat_models import ChatAnthropic
+from langchain_anthropic.chat_models import (
+    AnthropicTool,
+    ChatAnthropic,
+    convert_to_anthropic_tool,
+)
 from langchain_core.language_models import (
     LanguageModelInput,
     ModelProfile,
@@ -22,10 +27,16 @@ from langchain_core.language_models import (
 from langchain_core.language_models.chat_models import LangSmithParams
 from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.messages.ai import InputTokenDetails, UsageMetadata
-from langchain_core.runnables import Runnable
+from langchain_core.output_parsers.base import OutputParserLike
+from langchain_core.output_parsers.openai_tools import (
+    JsonOutputKeyToolsParser,
+    PydanticToolsParser,
+)
+from langchain_core.runnables import Runnable, RunnableMap, RunnablePassthrough
 from langchain_core.tools import BaseTool
 from langchain_core.utils import secret_from_env
-from pydantic import ConfigDict, Field, SecretStr, model_validator
+from langchain_core.utils.pydantic import is_basemodel_subclass
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 from typing_extensions import Self
 
 from langchain_aws._version import _add_langchain_aws_version, _tag_user_agent
@@ -242,6 +253,67 @@ class ChatAnthropicBedrock(ChatAnthropic):
             }
 
         return payload
+
+    def with_structured_output(
+        self,
+        schema: dict | type,
+        *,
+        include_raw: bool = False,
+        method: Literal["function_calling", "json_schema"] = "function_calling",
+        **kwargs: Any,
+    ) -> Runnable[LanguageModelInput, dict | BaseModel]:
+        """Model wrapper that returns outputs formatted to match the given schema.
+
+        Same as `ChatAnthropic.with_structured_output`, except that it also offers
+        the schema tool without forcing it for Bedrock model IDs, such as
+        `global.anthropic.claude-sonnet-5-5`, whose models reject forced tool use.
+        Upstream only recognizes the unprefixed model names.
+
+        Args:
+            schema: The output schema (`dict`, `TypedDict`, or Pydantic `BaseModel`).
+            include_raw: If `True`, return a dict with `'raw'`, `'parsed'`, and
+                `'parsing_error'`.
+            method: Structured output method (`'function_calling'` or
+                `'json_schema'`).
+            **kwargs: Additional keyword arguments forwarded to
+                `ChatAnthropic.with_structured_output`.
+
+        Returns:
+            A `Runnable` producing output matching `schema`, or a dict with
+            `'raw'`, `'parsed'`, and `'parsing_error'` when `include_raw` is `True`.
+        """
+        thinking_enabled = (self.thinking or {}).get("type") in ("enabled", "adaptive")
+        if (
+            method != "function_calling"
+            or thinking_enabled
+            or not forced_tool_choice_unsupported(self.model)
+        ):
+            return super().with_structured_output(
+                schema, include_raw=include_raw, method=method, **kwargs
+            )
+
+        formatted_tool = cast(AnthropicTool, convert_to_anthropic_tool(schema))
+        llm = self._get_llm_for_structured_output_when_thinking_is_enabled(
+            schema, formatted_tool
+        )
+        output_parser: OutputParserLike
+        if isinstance(schema, type) and is_basemodel_subclass(schema):
+            output_parser = PydanticToolsParser(tools=[schema], first_tool_only=True)
+        else:
+            output_parser = JsonOutputKeyToolsParser(
+                key_name=formatted_tool["name"], first_tool_only=True
+            )
+        if include_raw:
+            parser_assign = RunnablePassthrough.assign(
+                parsed=itemgetter("raw") | output_parser,
+                parsing_error=lambda _: None,
+            )
+            parser_none = RunnablePassthrough.assign(parsed=lambda _: None)
+            parser_with_fallback = parser_assign.with_fallbacks(
+                [parser_none], exception_key="parsing_error"
+            )
+            return RunnableMap(raw=llm) | parser_with_fallback
+        return llm | output_parser
 
     @cached_property
     def _client_params(self) -> dict[str, Any]:
