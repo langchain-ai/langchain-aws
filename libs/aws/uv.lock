@@ -410,7 +410,7 @@ wheels = [
 
 [[package]]
 name = "bedrock-agentcore"
-version = "1.26.1"
+version = "1.30.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "boto3" },
@@ -422,23 +422,23 @@ dependencies = [
     { name = "uvicorn" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/c9/6e/2ae1b64d72dfe1d89eaa8ff8e250cd8886e0444b66a8f2958184e9de5c9d/bedrock_agentcore-1.26.1.tar.gz", hash = "sha256:b9ba2e28dc47f0cf12f9a5511b6d4cafc0ddefd0cd38e392a2b48fafe21c421a", size = 1324665, upload-time = "2026-11-18T20:25:56.058Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9e/b3/7db564af9b48d653a4f18ec0cc6bdd307467b921d73097e29a323eea2952/bedrock_agentcore-1.30.0.tar.gz", hash = "sha256:56b54201f4602e0461aee99e150dfbb9ba418930a45dc17df5c42d5ea26ae673", size = 1412679, upload-time = "2026-12-01T17:41:37.926Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/49/bf/ad91160dafafe36bca17197cf01ac44cb56bfed3d48eb158cc79e6a1925f/bedrock_agentcore-1.26.1-py3-none-any.whl", hash = "sha256:075c454e10d58257fa9d3242651d73e309d63f194709946f0793bde6f93b40ae", size = 553091, upload-time = "2026-11-18T20:25:54.13Z" },
+    { url = "https://files.pythonhosted.org/packages/ee/30/b78ca6d9b53082cb14c03f56f79196c0a766f6b50bd5ee7d126efa7b7d09/bedrock_agentcore-1.30.0-py3-none-any.whl", hash = "sha256:37e4084db93a3463f1809e4b7ae622536ecff1ec7394f224b6c0978ce5ac3a82", size = 594867, upload-time = "2026-12-01T17:41:36.471Z" },
 ]
 
 [[package]]
 name = "boto3"
-version = "1.44.6"
+version = "1.44.19"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "botocore" },
     { name = "jmespath" },
     { name = "s3transfer" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b1/b9/62397b5ebab952bdb583f12ded9302b849297e9f2f0b1696c3e4bca4a315/boto3-1.44.6.tar.gz", hash = "sha256:af75aa81455f1c4dbbdd9bbd14c6ee3e66fb827430d1615014d4c45878e79c49", size = 112750, upload-time = "2026-11-18T20:45:39.072Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/44/c7/818162a4f641b24c30e04075256817fd8f781da0b7da3fbb47c635bff433/boto3-1.44.19.tar.gz", hash = "sha256:34e1d0fd923c25435c95131e9c2da4bef1c937d2fe2655d59f200601ab53f3fd", size = 113572, upload-time = "2026-12-04T20:21:46.104Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/49/59/4aece84bc2d600f70e5b8a8bc409d028b60e38586d2dd5c0eac00cdf10e5/boto3-1.44.6-py3-none-any.whl", hash = "sha256:7d5f43c824bdfcf203fd7c115cfb7bd4283f63caac01c731d8a667f8da096d52", size = 140158, upload-time = "2026-11-18T20:45:37.444Z" },
+    { url = "https://files.pythonhosted.org/packages/96/6c/3e29cde4d4145bc5a9b550098694d8461b7c08f9925b37c92adc4d4e8b96/boto3-1.44.19-py3-none-any.whl", hash = "sha256:44a0df026f03730a3b075c0aa21262d2d8361d1457d6d9c86a038548f7e4b537", size = 140588, upload-time = "2026-12-04T20:21:44.886Z" },
 ]
 
 [[package]]
@@ -468,16 +468,16 @@ essential = [
 
 [[package]]
 name = "botocore"
-version = "1.44.6"
+version = "1.44.19"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "jmespath" },
     { name = "python-dateutil" },
     { name = "urllib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/65/c4/b6e931509ec545017684f80faebd77dac0cb632dffad6368b625761760c9/botocore-1.44.6.tar.gz", hash = "sha256:9deb4d9479d63aabf8fbd9169800821c1f47be77352d8b9b3d020de9a824794a", size = 16887706, upload-time = "2026-11-18T20:45:34.183Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/05/05/5f8a00fb3304d9861944b087c360ea67539ea2515188e9bc5390653237ac/botocore-1.44.19.tar.gz", hash = "sha256:52d58a57c30c460fd167c6548327636cb1c9f03e99a0a9194827589d5e843a57", size = 17807334, upload-time = "2026-12-04T20:21:40.887Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3a/6a/fee453894524071664742111b265604b33eb2aaac7efc5cfc4602e3826fa/botocore-1.44.6-py3-none-any.whl", hash = "sha256:757c7f33d006e8a3c873e1fed71611baaaa2ee4d72e6f830ec0423d02ec5de2d", size = 16582320, upload-time = "2026-11-18T20:45:31.014Z" },
+    { url = "https://files.pythonhosted.org/packages/00/d8/2fd3579cd466dc24fddb092a767ee2addfd36914765d3499b0a2dc531eae/botocore-1.44.19-py3-none-any.whl", hash = "sha256:9988f00452e58376f2836b27af8572747f14ac00a873b3f4132efeac9c0a12a0", size = 17519907, upload-time = "2026-12-04T20:21:38.456Z" },
 ]
 
 [[package]]
@@ -1387,6 +1387,10 @@ openai = [
     { name = "langchain-openai" },
     { name = "openai" },
 ]
+payments = [
+    { name = "bedrock-agentcore" },
+    { name = "langchain" },
+]
 tools = [
     { name = "beautifulsoup4" },
     { name = "bedrock-agentcore" },
@@ -1443,8 +1447,10 @@ requires-dist = [
     { name = "aws-bedrock-token-generator", marker = "extra == 'openai'", specifier = ">=1.1.0" },
     { name = "aws-sdk-bedrock-runtime", marker = "python_full_version >= '3.12' and extra == 'nova-sonic'", specifier = ">=0.10" },
     { name = "beautifulsoup4", marker = "extra == 'tools'", specifier = ">=4.13.4" },
+    { name = "bedrock-agentcore", marker = "extra == 'payments'", specifier = ">=1.30.0" },
     { name = "bedrock-agentcore", marker = "extra == 'tools'", specifier = ">=1.26.0" },
     { name = "boto3", specifier = ">=1.43.64" },
+    { name = "langchain", marker = "extra == 'payments'", specifier = ">=1.0.0" },
     { name = "langchain-anthropic", marker = "extra == 'anthropic'", specifier = ">=1.7.6" },
     { name = "langchain-core", specifier = ">=1.8.0" },
     { name = "langchain-openai", marker = "extra == 'openai'", specifier = ">=1.0.0" },
@@ -1455,7 +1461,7 @@ requires-dist = [
     { name = "smithy-http", extras = ["awscrt"], marker = "python_full_version >= '3.12' and extra == 'nova-sonic'" },
     { name = "valkey-glide-sync", marker = "extra == 'valkey'", specifier = ">=2.5.2" },
 ]
-provides-extras = ["tools", "anthropic", "openai", "valkey", "nova-sonic"]
+provides-extras = ["tools", "payments", "anthropic", "openai", "valkey", "nova-sonic"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1467,7 +1473,7 @@ test = [
     { name = "anthropic", extras = ["bedrock"] },
     { name = "aws-bedrock-token-generator", specifier = ">=1.1.0" },
     { name = "beautifulsoup4", specifier = ">=4.13.4" },
-    { name = "bedrock-agentcore", specifier = ">=1.26.0" },
+    { name = "bedrock-agentcore", specifier = ">=1.30.0" },
     { name = "langchain", specifier = ">=1.0.0" },
     { name = "langchain-anthropic" },
     { name = "langchain-classic", specifier = ">=1.0.0" },
