@@ -161,6 +161,88 @@ class TestValkeyVectorStore:
         assert not mock_ft_create.called
 
 
+def _search_response(distances: dict) -> list:
+    """Build an FT.SEARCH reply holding one document per (content, distance)."""
+    return [
+        len(distances),
+        {
+            f"doc:{content}".encode(): {
+                b"content": content.encode(),
+                b"score": str(distance).encode(),
+            }
+            for content, distance in distances.items()
+        },
+    ]
+
+
+class TestRelevanceScores:
+    """`similarity_search_with_relevance_scores` and score-threshold retrieval."""
+
+    @patch("glide_sync.ft.search")
+    @patch("langchain_aws.vectorstores.valkey.base.get_client")
+    def test_relevance_scores(
+        self, mock_get_client: MagicMock, mock_search: MagicMock
+    ) -> None:
+        mock_get_client.return_value = MagicMock()
+        mock_search.return_value = _search_response({"near": 0.1, "far": 0.7})
+        embeddings = MagicMock()
+        embeddings.embed_query.return_value = [0.1, 0.2, 0.3]
+
+        store = ValkeyVectorStore(
+            valkey_url="valkey://localhost:6379",
+            index_name="test_index",
+            embedding=embeddings,
+        )
+        results = store.similarity_search_with_relevance_scores("q", k=2)
+
+        assert [(doc.page_content, round(score, 6)) for doc, score in results] == [
+            ("near", 0.9),
+            ("far", 0.3),
+        ]
+
+    @patch("glide_sync.ft.search")
+    @patch("langchain_aws.vectorstores.valkey.base.get_client")
+    def test_relevance_scores_custom_fn_applied_once(
+        self, mock_get_client: MagicMock, mock_search: MagicMock
+    ) -> None:
+        mock_get_client.return_value = MagicMock()
+        mock_search.return_value = _search_response({"near": 0.2})
+        embeddings = MagicMock()
+        embeddings.embed_query.return_value = [0.1, 0.2, 0.3]
+
+        store = ValkeyVectorStore(
+            valkey_url="valkey://localhost:6379",
+            index_name="test_index",
+            embedding=embeddings,
+            relevance_score_fn=lambda distance: 1 - distance / 2,
+        )
+        results = store.similarity_search_with_relevance_scores("q", k=1)
+
+        assert round(results[0][1], 6) == 0.9
+
+    @patch("glide_sync.ft.search")
+    @patch("langchain_aws.vectorstores.valkey.base.get_client")
+    def test_score_threshold_retriever(
+        self, mock_get_client: MagicMock, mock_search: MagicMock
+    ) -> None:
+        mock_get_client.return_value = MagicMock()
+        mock_search.return_value = _search_response({"near": 0.1, "far": 0.7})
+        embeddings = MagicMock()
+        embeddings.embed_query.return_value = [0.1, 0.2, 0.3]
+
+        store = ValkeyVectorStore(
+            valkey_url="valkey://localhost:6379",
+            index_name="test_index",
+            embedding=embeddings,
+        )
+        retriever = store.as_retriever(
+            search_type="similarity_score_threshold",
+            search_kwargs={"k": 2, "score_threshold": 0.5},
+        )
+
+        assert [doc.page_content for doc in retriever.invoke("q")] == ["near"]
+
+
 class TestParseValkeyUrl:
     """Test URL parsing for various connection string formats."""
 
