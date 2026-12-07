@@ -146,7 +146,7 @@
   <text x="1013" y="606" font-size="12" font-weight="600" text-anchor="middle" fill="#1c2530">A/B test</text>
   <text x="1013" y="622" font-size="9.5" text-anchor="middle" fill="#7a8595">managed, through AgentCore Gateway</text>
   <text x="920" y="645" font-size="10" fill="#4a5563">online evaluation per session</text>
-  <text x="920" y="662" font-size="10" fill="#4a5563">mean and p-value per arm</text>
+  <text x="920" y="662" font-size="10" fill="#4a5563">goal success and USD per arm</text>
   <text x="920" y="679" font-size="10" fill="#4a5563">generated fix vs human fix</text>
 
   <line x1="308" y1="635" x2="334" y2="635" stroke="#b8791f" stroke-width="1.8" marker-end="url(#d_o)"/>
