@@ -127,14 +127,6 @@ _OPEN_STATUSES = {
 # The only statuses reported to the model as unpaid. Any other status that isn't paid
 # is reported as "unknown", so a status this module doesn't expect is never called
 # unpaid.
-# Statuses AgentCore keeps after the buyer pays the provider, until the backend's
-# authorization succeeds. A declined buyer can retry and pay. When the page reports
-# payment, these are unknown, never cancelled.
-_MAYBE_PAID = {
-    PaymentIntentStatus.INITIATED.value,
-    PaymentIntentStatus.PAYMENT_DECLINED.value,
-}
-
 _CLOSED_UNPAID = {
     PaymentIntentStatus.CANCELLED.value,
     PaymentIntentStatus.FAILED.value,
@@ -400,11 +392,11 @@ def make_create_checkout_tool(middleware: Any) -> BaseTool:
         """Report how a checkout ended, from AgentCore's record, not the page's report.
 
         A paid intent is completed. When the page says the buyer paid, an intent that
-        still reads INITIATED or PAYMENT_DECLINED is unknown: AgentCore records a
-        Stripe payment only when the backend's authorization succeeds. An open intent
-        is cancelled, so it can't be paid after the model is told it wasn't; if
-        AgentCore refuses, the buyer has paid or is paying, so it is unknown. Only
-        CANCELLED and FAILED intents are reported as unpaid.
+        still reads INITIATED is unknown: AgentCore records a Stripe payment only when
+        the backend's authorization succeeds. An open intent is cancelled, so it can't
+        be paid after the model is told it wasn't; if AgentCore refuses, the buyer has
+        paid or is paying, so it is unknown. Only CANCELLED and FAILED intents are
+        reported as unpaid.
         """
         try:
             intent, _ = _read_for_model(middleware, payment_intent_id)
@@ -419,7 +411,7 @@ def make_create_checkout_tool(middleware: Any) -> BaseTool:
             return {"outcome": "completed", **_summarize_payment_intent(intent)}
         status = intent.get("status")
         if outcome == "completed":
-            if status in _MAYBE_PAID:
+            if status == PaymentIntentStatus.INITIATED.value:
                 return unknown(payment_intent_id, intent)
             outcome = "failed"
         if status in _CLOSED_UNPAID:
