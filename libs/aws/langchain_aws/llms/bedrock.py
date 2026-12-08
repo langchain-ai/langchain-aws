@@ -1412,8 +1412,21 @@ class BedrockBase(BaseLanguageModel, ABC):
             "accept": "application/json",
             "contentType": "application/json",
         }
+
+        if self.service_tier:
+            request_options["serviceTier"] = self.service_tier
         if self.request_metadata:
             request_options["requestMetadata"] = json.dumps(self.request_metadata)
+
+        if self._guardrails_enabled:
+            request_options["guardrailIdentifier"] = self.guardrails.get(  # type: ignore[union-attr]
+                "guardrailIdentifier", ""
+            )
+            request_options["guardrailVersion"] = self.guardrails.get(  # type: ignore[union-attr]
+                "guardrailVersion", ""
+            )
+            if self.guardrails.get("trace"):  # type: ignore[union-attr]
+                request_options["trace"] = "ENABLED"
 
         response = await asyncio.get_running_loop().run_in_executor(
             None,
