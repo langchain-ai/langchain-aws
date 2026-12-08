@@ -211,7 +211,14 @@ def _is_session_ended(exc: ClientError) -> bool:
     return (
         code == "ResourceNotFoundException"
         or (code == "ValidationException" and "is not active" in message)
-        or (code == "ConflictException" and "already terminated" in message)
+        or (
+            code == "ConflictException"
+            and (
+                "already terminated" in message
+                # A call still running when the session timeout passes.
+                or "exceeded the configured session timeout" in message
+            )
+        )
     )
 
 

@@ -1163,6 +1163,23 @@ def test_execute_reports_inactive_session_as_expired() -> None:
     assert "session has expired" in result.output
 
 
+def test_execute_reports_session_timeout_cutoff_as_expired() -> None:
+    sandbox, mock = _make_sandbox()
+    mock.invoke.side_effect = ClientError(
+        {
+            "Error": {
+                "Code": "ConflictException",
+                "Message": "The session s-1 ended before the request could complete, "
+                "as it exceeded the configured session timeout.",
+            }
+        },
+        "InvokeCodeInterpreter",
+    )
+    result = sandbox.execute("sleep 120")
+    assert result.exit_code == 1
+    assert "session has expired" in result.output
+
+
 def test_upload_files_logs_inactive_session_as_expired(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
