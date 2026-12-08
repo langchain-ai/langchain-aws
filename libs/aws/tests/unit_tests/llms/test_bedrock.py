@@ -709,6 +709,41 @@ def test_prepare_output_for_openai_null_content() -> None:
     assert result["text"] == ""
 
 
+@pytest.mark.parametrize("provider", ["openai", "qwen"])
+def test_prepare_input_wraps_prompt_as_messages(provider: str) -> None:
+    """BedrockLLM passes a prompt, not messages; chat-format bodies need messages."""
+    body = LLMInputOutputAdapter.prepare_input(
+        provider=provider, model_kwargs={}, prompt="Hello"
+    )
+    assert body["messages"] == [{"role": "user", "content": "Hello"}]
+
+
+@pytest.mark.parametrize("model_id", ["openai.gpt-oss-20b-1:0", "qwen.qwen3-32b-v1:0"])
+def test_bedrock_llm_invoke_chat_format_provider_sends_prompt(model_id: str) -> None:
+    body = MagicMock()
+    body.read.return_value = json.dumps(
+        {
+            "choices": [
+                {
+                    "index": 0,
+                    "finish_reason": "stop",
+                    "message": {"role": "assistant", "content": "hi"},
+                }
+            ]
+        }
+    ).encode()
+    mock_client = MagicMock()
+    mock_client.invoke_model.return_value = {
+        "body": body,
+        "ResponseMetadata": {"HTTPHeaders": {}},
+    }
+    llm = BedrockLLM(model_id=model_id, client=mock_client, region_name="us-east-1")
+
+    assert llm.invoke("Hello") == "hi"
+    request = json.loads(mock_client.invoke_model.call_args.kwargs["body"])
+    assert request["messages"] == [{"role": "user", "content": "Hello"}]
+
+
 def test_prepare_output_stream_for_openai(openai_streaming_response) -> None:
     results = [
         chunk.text
