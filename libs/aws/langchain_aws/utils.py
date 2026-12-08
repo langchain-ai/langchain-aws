@@ -834,10 +834,13 @@ class _BedrockApiKeyProvider:
         if not isinstance(credentials, RefreshableCredentials):
             return None
         try:
+            # Deferred credentials (AssumeRole, web identity / IRSA, SSO) have
+            # no expiry until first use, so load them before reading it.
+            credentials.get_frozen_credentials()
             remaining = credentials._seconds_remaining()  # type: ignore[attr-defined]
         except Exception:
             logger.debug(
-                "RefreshableCredentials._seconds_remaining() raised; "
+                "Could not read the remaining credential lifetime; "
                 "falling back to configured TTL.",
                 exc_info=True,
             )
