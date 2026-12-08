@@ -161,6 +161,85 @@ class TestValkeyVectorStore:
         assert not mock_ft_create.called
 
 
+class TestCheckIndexExists:
+    """`check_index_exists` against the errors GLIDE actually raises."""
+
+    @patch("glide_sync.ft.info")
+    def test_missing_index_returns_false(self, mock_info: MagicMock) -> None:
+        """valkey-search reports a missing index as a GLIDE `RequestError`."""
+        from glide_shared.exceptions import RequestError
+
+        from langchain_aws.vectorstores.valkey.base import check_index_exists
+
+        mock_info.side_effect = RequestError(
+            "Index: with name 'test_index' not found in database 0"
+        )
+
+        assert check_index_exists(MagicMock(), "test_index") is False
+
+    @patch("glide_sync.ft.info")
+    def test_unknown_index_returns_false(self, mock_info: MagicMock) -> None:
+        """RediSearch-compatible servers answer "Unknown index name"."""
+        from glide_shared.exceptions import RequestError
+
+        from langchain_aws.vectorstores.valkey.base import check_index_exists
+
+        mock_info.side_effect = RequestError("Unknown index name")
+
+        assert check_index_exists(MagicMock(), "test_index") is False
+
+    @patch("glide_sync.ft.info")
+    def test_existing_index_returns_true(self, mock_info: MagicMock) -> None:
+        from langchain_aws.vectorstores.valkey.base import check_index_exists
+
+        mock_info.return_value = {"index_name": "test_index"}
+
+        assert check_index_exists(MagicMock(), "test_index") is True
+
+    @patch("glide_sync.ft.info")
+    def test_other_server_errors_propagate(self, mock_info: MagicMock) -> None:
+        """An auth or ACL failure must not be mistaken for a missing index."""
+        from glide_shared.exceptions import RequestError
+
+        from langchain_aws.vectorstores.valkey.base import check_index_exists
+
+        mock_info.side_effect = RequestError("NOPERM this user has no permissions")
+
+        with pytest.raises(RequestError):
+            check_index_exists(MagicMock(), "test_index")
+
+    @patch("glide_sync.ft.create")
+    @patch("glide_sync.ft.info")
+    @patch("langchain_aws.vectorstores.valkey.base.get_client")
+    def test_add_texts_creates_missing_index(
+        self,
+        mock_get_client: MagicMock,
+        mock_info: MagicMock,
+        mock_ft_create: MagicMock,
+    ) -> None:
+        """`add_texts` on a fresh index creates it instead of raising."""
+        from glide_shared.exceptions import RequestError
+
+        mock_client = MagicMock()
+        mock_get_client.return_value = mock_client
+        mock_info.side_effect = RequestError(
+            "Index: with name 'test_index' not found in database 0"
+        )
+        mock_embeddings = MagicMock()
+        mock_embeddings.embed_documents.return_value = [[0.1, 0.2, 0.3]]
+
+        store = ValkeyVectorStore(
+            valkey_url="valkey://localhost:6379",
+            index_name="test_index",
+            embedding=mock_embeddings,
+        )
+        keys = store.add_texts(["hello"])
+
+        assert mock_ft_create.called
+        assert len(keys) == 1
+        mock_client.hset.assert_called_once()
+
+
 class TestParseValkeyUrl:
     """Test URL parsing for various connection string formats."""
 
