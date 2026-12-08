@@ -31,11 +31,17 @@ from botocore.exceptions import (  # noqa: E402
     ReadTimeoutError,
 )
 from langchain.agents import create_agent  # noqa: E402
+from langchain.agents.middleware import (  # noqa: E402
+    AgentMiddleware,
+    ModelCallLimitMiddleware,
+)
+from langchain_core._api.deprecation import LangChainDeprecationWarning  # noqa: E402
 from langchain_core.language_models import BaseChatModel  # noqa: E402
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage  # noqa: E402
 from langchain_core.outputs import ChatGeneration, ChatResult  # noqa: E402
+from langchain_core.tools import tool  # noqa: E402
 from langgraph.checkpoint.memory import InMemorySaver  # noqa: E402
-from langgraph.types import Command  # noqa: E402
+from langgraph.types import Command, interrupt  # noqa: E402
 
 from langchain_aws.middleware import (  # noqa: E402
     CHECKOUT_INTERRUPT_TYPE,
@@ -275,6 +281,8 @@ class TestConfig:
             ({"user_id": "   "}, "whitespace"),
             ({"user_id": None}, "user_id is required"),
             ({"user_id": ""}, "user_id is required"),
+            ({"user_id_resolver": lambda context: "b"}, "mutually exclusive"),
+            ({"user_id": None, "user_id_resolver": "nope"}, "user_id_resolver"),
         ],
     )
     def test_invalid_config(self, overrides: dict[str, Any], error: str) -> None:
@@ -308,6 +316,17 @@ class TestConfig:
 
     def test_repr_hides_the_bearer_token(self) -> None:
         assert "secret-jwt" not in repr(_make_config(bearer_token="secret-jwt"))
+
+    def test_user_id_resolver_replaces_user_id(self) -> None:
+        config = _make_config(user_id=None, user_id_resolver=lambda context: "b")
+        assert config.user_id is None
+
+    def test_async_user_id_resolver_is_rejected(self) -> None:
+        async def resolver(context: Any) -> str:
+            return "b"
+
+        with pytest.raises(TypeError, match="user_id_resolver"):
+            _make_config(user_id=None, user_id_resolver=resolver)
 
     def test_user_id_is_optional_only_with_bearer_auth(self) -> None:
         # The service rejects SigV4 payment-intent calls that carry no userId.
@@ -366,15 +385,20 @@ class TestMiddleware:
         with pytest.raises(TypeError):
             checkout_tools._build_checkout_details(config, [CheckoutItem(sku="X")])
 
-    def test_approval_url_uses_configured_user(self, client: MagicMock) -> None:
+    def test_approval_url_on_the_middleware_is_deprecated(
+        self, client: MagicMock
+    ) -> None:
+        """It still works, but the agent's role shouldn't be able to create approval
+        URLs: whoever can create one can approve the payment."""
         client.create_buyer_approval_url.return_value = {
             "buyerApprovalUrl": "https://approval.example/x"
         }
         middleware = _make_middleware(client)
 
-        middleware.create_buyer_approval_url(
-            INTENT_ID, "https://acme.example.com", client_token="t" * 40
-        )
+        with pytest.warns(LangChainDeprecationWarning, match="Backend"):
+            middleware.create_buyer_approval_url(
+                INTENT_ID, "https://acme.example.com", client_token="t" * 40
+            )
 
         sent = client.create_buyer_approval_url.call_args.kwargs
         assert sent["userId"] == "buyer-1"
@@ -486,7 +510,7 @@ class TestClientToken:
         assert token != derive(_make_config(payment_manager_arn=other_manager), "a")
         assert derive(config, "a|b", "c") != derive(config, "a", "b|c")
 
-    def test_sibling_tool_calls(self) -> None:
+    def test_issuing_tool_calls(self) -> None:
         message = AIMessage(
             content="",
             tool_calls=[
@@ -495,9 +519,13 @@ class TestClientToken:
                 {"name": "get_payment_intent", "args": {}, "id": "call_3"},
             ],
         )
-        count = checkout_tools._sibling_tool_calls
-        assert count(self._runtime(messages=[message]), "create_checkout") == 2
-        assert count(self._runtime(messages=[]), "create_checkout") == 1
+        calls = checkout_tools._issuing_tool_calls
+        assert calls(self._runtime(messages=[message])) == [
+            "create_checkout",
+            "create_checkout",
+            "get_payment_intent",
+        ]
+        assert calls(self._runtime(messages=[])) == []
 
 
 PAID = {"status": "CAPTURED", "approval": "BUYER_APPROVAL_CONFIRMED"}
@@ -517,8 +545,23 @@ def pause(agent: Any, thread: Any = None) -> dict[str, Any]:
     )
 
 
-def resume(agent: Any, value: Any = "completed", thread: Any = None) -> dict[str, Any]:
-    return tool_result(agent.invoke(Command(resume=value), thread or THREAD))
+def for_intent(value: Any = "completed", intent_id: str = INTENT_ID) -> dict[str, Any]:
+    """The resume value a backend sends: the page's status and its payment intent."""
+    if isinstance(value, dict):
+        return {"payment_intent_id": intent_id, **value}
+    return {"status": value, "payment_intent_id": intent_id}
+
+
+def resume(
+    agent: Any,
+    value: Any = "completed",
+    thread: Any = None,
+    *,
+    intent_id: str = INTENT_ID,
+) -> dict[str, Any]:
+    return tool_result(
+        agent.invoke(Command(resume=for_intent(value, intent_id)), thread or THREAD)
+    )
 
 
 def checkout_agent(
@@ -572,7 +615,7 @@ class TestCreateCheckoutFlow:
 
         # The backend authorizes after the buyer pays, then resumes the run.
         reads(client, **PAID)
-        done = agent.invoke(Command(resume={"status": "completed"}), THREAD)
+        done = agent.invoke(Command(resume=for_intent("completed")), THREAD)
 
         result = tool_result(done)
         assert result["outcome"] == "completed" and result["status"] == "CAPTURED"
@@ -582,21 +625,41 @@ class TestCreateCheckoutFlow:
         client.capture_payment_intent.assert_not_called()
         client.initiate_payment_intent.assert_not_called()
 
-    def test_intent_is_created_and_priced_once_across_resume(
+    def test_intent_is_created_and_priced_once_when_the_tool_runs_again(
         self, client: MagicMock
     ) -> None:
-        """The tool re-runs on resume, but pricing and creation are a durable step."""
+        """A pause in the tools step after create_checkout ran, here from another
+        middleware, runs the tool again on resume, as does a resume of a run paused by
+        1.10.2. Pricing and creation are a durable step, so they run once."""
         priced = []
 
         def counting_resolver(items: list[CheckoutItem]) -> dict[str, Any]:
             priced.append(1)
             return price_cart(items)
 
-        agent = checkout_agent(
-            _make_middleware(client, price_resolver=counting_resolver)
+        class ConfirmAfterTool(AgentMiddleware):
+            def wrap_tool_call(
+                self, request: Any, handler: Callable[[Any], Any]
+            ) -> Any:
+                result = handler(request)
+                interrupt("confirm")
+                return result
+
+        agent = create_agent(
+            model=ScriptedModel(
+                responses=[tool_call("create_checkout", CART), AIMessage("ok")]
+            ),
+            tools=[],
+            middleware=[
+                ConfirmAfterTool(),
+                _make_middleware(client, price_resolver=counting_resolver),
+            ],
+            checkpointer=InMemorySaver(),
         )
 
-        pause(agent)
+        assert pause(agent)["__interrupt__"][0].value == "confirm"
+        paused = agent.invoke(Command(resume="ok"), THREAD)
+        assert paused["__interrupt__"][0].value["payment_intent_id"] == INTENT_ID
         reads(client, **PAID)
         assert resume(agent)["outcome"] == "completed"
 
@@ -662,6 +725,54 @@ class TestCreateCheckoutFlow:
         assert len(errors) == 2 and all("one checkout" in e for e in errors)
         client.create_payment_intent.assert_not_called()
 
+    def test_checkout_alongside_another_tool_call_is_refused(
+        self, client: MagicMock
+    ) -> None:
+        """Another tool in the same step could pause the run before the checkout is
+        saved, or end it before the buyer sees the checkout."""
+
+        @tool
+        def confirm_address(address: str) -> str:
+            """Ask the buyer to confirm the shipping address."""
+            return f"confirmed: {interrupt({'type': 'address'})}"
+
+        both = AIMessage(
+            content="",
+            tool_calls=[
+                {"name": "create_checkout", "args": CART, "id": "call_1"},
+                {"name": "confirm_address", "args": {"address": "1 Main"}, "id": "c2"},
+            ],
+        )
+        agent = create_agent(
+            model=ScriptedModel(
+                responses=[
+                    both,
+                    tool_call("create_checkout", CART, "call_3"),
+                    AIMessage("ok"),
+                ]
+            ),
+            tools=[confirm_address],
+            middleware=[_make_middleware(client)],
+            checkpointer=InMemorySaver(),
+        )
+
+        out = pause(agent)
+
+        assert out["__interrupt__"][0].value == {"type": "address"}
+        client.create_payment_intent.assert_not_called()
+        done = agent.invoke(Command(resume="yes"), THREAD)
+        refusal = next(
+            m
+            for m in done["messages"]
+            if isinstance(m, ToolMessage) and m.tool_call_id == "call_1"
+        )
+        assert json.loads(str(refusal.content)) == {
+            "error": checkout_tools._NOT_ALONE_MESSAGE
+        }
+        # The model calls create_checkout on its own, and the run pauses for it.
+        assert done["__interrupt__"][0].value["payment_intent_id"] == INTENT_ID
+        client.create_payment_intent.assert_called_once()
+
     @pytest.mark.parametrize(
         ("value", "outcome"),
         [
@@ -715,7 +826,6 @@ class TestCreateCheckoutFlow:
             ("cancelled", "CREATED", service_error()),
             ("completed", "CREATED", PARTNER_CONFLICT),
             ("cancelled", "CREATED", ReadTimeoutError(endpoint_url="https://example")),
-            ("completed", "PAYMENT_DECLINED", service_error()),
         ],
     )
     def test_cancel_that_fails_is_unknown(
@@ -743,18 +853,22 @@ class TestCreateCheckoutFlow:
     @pytest.mark.parametrize(
         ("value", "outcome"), [("completed", "failed"), ("cancelled", "cancelled")]
     )
-    def test_declined_payment_is_cancelled(
+    def test_declined_payment_is_unpaid_without_a_cancel(
         self, client: MagicMock, value: str, outcome: str
     ) -> None:
-        """A declined intent is not final, so it is cancelled before it's reported."""
+        """PAYMENT_DECLINED is final and nothing was charged. AgentCore cancels only
+        CREATED, INITIATED and AUTHORIZED intents, so cancelling it would be refused
+        and leave the checkout unknown."""
         reads(client, status="PAYMENT_DECLINED", approval="BUYER_APPROVAL_CONFIRMED")
         agent = checkout_agent(_make_middleware(client))
 
         pause(agent)
         result = resume(agent, value)
 
-        assert result["outcome"] == outcome and result["status"] == "CANCELLED"
-        client.cancel_payment_intent.assert_called_once()
+        assert result["outcome"] == outcome and result["status"] == "PAYMENT_DECLINED"
+        client.cancel_payment_intent.assert_not_called()
+        checkouts = agent.get_state(THREAD).values["agentcore_payments_checkouts"]
+        assert checkouts == {INTENT_ID: outcome}
 
     @pytest.mark.parametrize("value", ["completed", "cancelled"])
     @pytest.mark.parametrize("error", [service_error(), CONNECTION_DOWN])
@@ -982,7 +1096,7 @@ class TestCreateCheckoutFlow:
 
         await agent.ainvoke({"messages": [{"role": "user", "content": "buy"}]}, THREAD)
         reads(client, **PAID)
-        done = await agent.ainvoke(Command(resume={"status": "completed"}), THREAD)
+        done = await agent.ainvoke(Command(resume=for_intent("completed")), THREAD)
 
         assert tool_result(done)["outcome"] == "completed"
         assert client.create_payment_intent.call_count == 1
@@ -1010,7 +1124,7 @@ class TestCreateCheckoutFlow:
             assert payment["partnerIntentData"]["clientSecret"] == SECRET
             backend.authorize_payment_intent(INTENT_ID)
             reads(client, **PAID)
-            done = agent.invoke(Command(resume="completed"), THREAD)
+            done = agent.invoke(Command(resume=for_intent("completed")), THREAD)
 
         # The intents the tools read carry a provider reference with the sentinel too.
         assert "SENTINEL" in json.dumps(client.get_payment_intent.return_value)
@@ -1155,7 +1269,7 @@ class TestRetryAfterUnknown:
             }
 
         client.get_payment_intent.side_effect = get_payment_intent
-        result = resume(agent, "completed")
+        result = resume(agent, "completed", intent_id=OTHER_INTENT_ID)
 
         assert result["outcome"] == "completed"
         assert result["paymentIntentId"] == OTHER_INTENT_ID
@@ -1163,7 +1277,7 @@ class TestRetryAfterUnknown:
         assert checkouts == {INTENT_ID: "cancelled", OTHER_INTENT_ID: "completed"}
 
     @pytest.mark.parametrize("reported", ["completed", "cancelled"])
-    @pytest.mark.parametrize("status", ["CANCELLED", "FAILED"])
+    @pytest.mark.parametrize("status", ["CANCELLED", "FAILED", "PAYMENT_DECLINED"])
     def test_closed_since_lets_a_new_checkout_start(
         self, client: MagicMock, status: str, reported: str
     ) -> None:
@@ -1205,7 +1319,7 @@ class TestNoSecondCheckoutForTheSameOrder:
         reads(client, **PAID)
         next_create_returns(client, OTHER_INTENT_ID)
 
-        out = agent.invoke(Command(resume={"status": "completed"}), THREAD)
+        out = agent.invoke(Command(resume=for_intent("completed")), THREAD)
 
         assert not out.get("__interrupt__")
         assert "may have been paid" in tool_result(out)["error"]
@@ -1263,7 +1377,7 @@ class TestNoSecondCheckoutForTheSameOrder:
         agent = _make_agent(_make_middleware(client), responses)
         await agent.ainvoke({"messages": [{"role": "user", "content": "buy"}]}, THREAD)
         reads(client, **PAID)
-        await agent.ainvoke(Command(resume={"status": "completed"}), THREAD)
+        await agent.ainvoke(Command(resume=for_intent("completed")), THREAD)
         next_create_returns(client, OTHER_INTENT_ID)
 
         out = await agent.ainvoke(
@@ -1305,15 +1419,14 @@ class TestNoSecondCheckoutForTheSameOrder:
         pause(agent)
         next_create_returns(client, OTHER_INTENT_ID)
 
-        out = agent.invoke(Command(resume={"status": "cancelled"}), THREAD)
+        out = agent.invoke(Command(resume=for_intent("cancelled")), THREAD)
 
         assert out["__interrupt__"][0].value["payment_intent_id"] == OTHER_INTENT_ID
 
-    @pytest.mark.parametrize("payment_intent_id", [INTENT_ID, f" {INTENT_ID} ", ""])
+    @pytest.mark.parametrize("payment_intent_id", [INTENT_ID, f" {INTENT_ID} "])
     def test_result_for_this_checkout_is_applied(
         self, client: MagicMock, payment_intent_id: str
     ) -> None:
-        """An empty ID counts as no ID."""
         agent = checkout_agent(_make_middleware(client))
         pause(agent)
         reads(client, **PAID)
@@ -1345,34 +1458,88 @@ class TestNoSecondCheckoutForTheSameOrder:
         checkouts = agent.get_state(THREAD).values["agentcore_payments_checkouts"]
         assert checkouts == {INTENT_ID: "unknown"}
 
-    def test_payment_for_a_checkout_left_open_holds_a_retry(
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "completed",
+            {"status": "completed"},
+            {"status": "completed", "payment_intent_id": ""},
+            {"status": "completed", "payment_intent_id": None},
+            "cancelled",
+            {"status": "cancelled"},
+        ],
+    )
+    def test_result_without_a_payment_intent_id_is_not_applied(
+        self, client: MagicMock, value: Any, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Without the ID, the result can't be tied to this checkout: it may be from a
+        page left open after its own checkout ended."""
+        agent = checkout_agent(_make_middleware(client))
+        pause(agent)
+        reads(client, **PAID)
+
+        with caplog.at_level(logging.WARNING):
+            result = tool_result(agent.invoke(Command(resume=value), THREAD))
+
+        assert result["outcome"] == "unknown"
+        assert result["paymentIntentId"] == INTENT_ID
+        client.get_payment_intent.assert_not_called()
+        client.cancel_payment_intent.assert_not_called()
+        values = agent.get_state(THREAD).values
+        reported_paid = "completed" in json.dumps(value)
+        recorded = "unknown_after_payment" if reported_paid else "unknown"
+        assert values["agentcore_payments_checkouts"] == {INTENT_ID: recorded}
+        assert bool(values.get(checkout_tools.PAID_IN_RUN_STATE_KEY)) is reported_paid
+        assert "without a payment_intent_id" in caplog.text
+
+    def test_paid_result_without_an_id_is_never_cancelled(
         self, client: MagicMock
     ) -> None:
-        """A new message starts a second checkout while the first is paused, then the
-        buyer pays the first. Its result isn't applied to the second checkout, and the
-        model can't start a third in that run."""
+        """A result without an ID may still be for the paused checkout. If it reported
+        a payment, the next checkout reads that payment intent but doesn't cancel it."""
         responses = [
             tool_call("create_checkout", CART, "call_1"),
-            tool_call("create_checkout", CART, "call_2"),  # after the new message
-            tool_call("create_checkout", CART, "call_3"),  # the model retries
+            AIMessage("ok"),
+            tool_call("create_checkout", CART, "call_2"),
             AIMessage("ok"),
         ]
         agent = _make_agent(_make_middleware(client), responses)
         pause(agent)
-        next_create_returns(client, OTHER_INTENT_ID)
-        second = say(agent, "check out again")
-        assert second["__interrupt__"][0].value["payment_intent_id"] == OTHER_INTENT_ID
+        agent.invoke(Command(resume={"status": "completed"}), THREAD)
+        reads(client, **AT_PAYMENT_FORM)
+
+        out = say(agent, "try again")
+
+        assert "__interrupt__" not in out
+        assert tool_result(out)["error"] == checkout_tools._EARLIER_UNCONFIRMED_MESSAGE
+        client.get_payment_intent.assert_called_once()
+        client.cancel_payment_intent.assert_not_called()
+        client.create_payment_intent.assert_called_once()
+
+    def test_payment_for_another_checkout_holds_a_retry(
+        self, client: MagicMock
+    ) -> None:
+        """A paid result that names another checkout isn't applied, and the model can't
+        start another checkout in that run."""
+        responses = [
+            tool_call("create_checkout", CART, "call_1"),
+            tool_call("create_checkout", CART, "call_2"),  # the model retries
+            AIMessage("ok"),
+        ]
+        agent = _make_agent(_make_middleware(client), responses)
+        pause(agent)
         reads(client, **AT_PAYMENT_FORM)
 
         out = agent.invoke(
-            Command(resume={"status": "completed", "payment_intent_id": INTENT_ID}),
+            Command(
+                resume={"status": "completed", "payment_intent_id": OTHER_INTENT_ID}
+            ),
             THREAD,
         )
 
         assert not out.get("__interrupt__")
         assert "may have been paid" in tool_result(out)["error"]
-        assert client.create_payment_intent.call_count == 2
-        # The second checkout, which the buyer may still pay, isn't cancelled.
+        client.create_payment_intent.assert_called_once()
         client.cancel_payment_intent.assert_not_called()
 
     def test_unpaid_result_for_another_checkout_does_not_hold_a_retry(
@@ -1389,7 +1556,10 @@ class TestNoSecondCheckoutForTheSameOrder:
         next_create_returns(client, OTHER_INTENT_ID)
 
         out = agent.invoke(
-            Command(resume={"status": "cancelled", "payment_intent_id": "x"}), THREAD
+            Command(
+                resume={"status": "cancelled", "payment_intent_id": OTHER_INTENT_ID}
+            ),
+            THREAD,
         )
 
         assert out["__interrupt__"][0].value["payment_intent_id"] == OTHER_INTENT_ID
@@ -1518,7 +1688,22 @@ class TestGetPaymentIntent:
 
 
 class TestBackend:
-    """Initiate, authorize and capture from the merchant's backend."""
+    """Approve, initiate, authorize and capture from the merchant's backend."""
+
+    def test_creates_the_approval_url(self, client: MagicMock) -> None:
+        client.create_buyer_approval_url.return_value = {
+            "buyerApprovalUrl": "https://approval.example/x"
+        }
+
+        _make_backend(client).create_buyer_approval_url(
+            INTENT_ID, "https://acme.example.com", client_token="t" * 40
+        )
+
+        sent = client.create_buyer_approval_url.call_args.kwargs
+        assert sent["paymentIntentId"] == INTENT_ID
+        assert sent["userId"] == "buyer-1"
+        assert sent["parentOrigin"] == "https://acme.example.com"
+        assert sent["clientToken"] == "t" * 40
 
     def test_warns_without_its_own_credentials(
         self, client: MagicMock, caplog: pytest.LogCaptureFixture
@@ -1712,3 +1897,322 @@ class TestBackend:
         client.get_payment_intent.assert_not_called()
         sent = client.capture_payment_intent.call_args.kwargs
         assert sent["clientToken"] == "c" * 40
+
+
+def limited_agent(client: MagicMock, **limit: int) -> Any:
+    """An agent with a model call limit listed before the checkout middleware."""
+    limiter: Any = ModelCallLimitMiddleware(**limit, exit_behavior="end")
+    return create_agent(
+        model=ScriptedModel(
+            responses=[tool_call("create_checkout", CART), AIMessage("ok")]
+        ),
+        tools=[],
+        middleware=[limiter, _make_middleware(client)],
+        checkpointer=InMemorySaver(),
+    )
+
+
+class TestPauseAfterTheCheckoutIsSaved:
+    """create_checkout records the checkout before the run pauses, so a new message
+    while the buyer pays can't leave the payment intent untracked or start a second
+    checkout."""
+
+    def test_checkout_is_recorded_before_the_pause(self, client: MagicMock) -> None:
+        agent = checkout_agent(_make_middleware(client))
+
+        paused = pause(agent)
+
+        assert paused["__interrupt__"][0].value["payment_intent_id"] == INTENT_ID
+        values = agent.get_state(THREAD).values
+        assert values["agentcore_payments_checkouts"] == {INTENT_ID: "awaiting_payment"}
+        assert (
+            values[checkout_tools.PENDING_STATE_KEY]["payment_intent_id"] == INTENT_ID
+        )
+
+    def test_new_message_while_paused_pauses_on_the_same_checkout(
+        self, client: MagicMock
+    ) -> None:
+        model = ScriptedModel(
+            responses=[tool_call("create_checkout", CART), AIMessage("Paid, thanks!")]
+        )
+        agent = create_agent(
+            model=model,
+            tools=[],
+            middleware=[_make_middleware(client)],
+            checkpointer=InMemorySaver(),
+        )
+        pause(agent)
+
+        again = say(agent, "check out again")
+
+        assert again["__interrupt__"][0].value["payment_intent_id"] == INTENT_ID
+        assert model.index == 1  # the model didn't run, so it couldn't check out again
+        client.create_payment_intent.assert_called_once()
+        client.cancel_payment_intent.assert_not_called()
+
+        reads(client, **PAID)
+        done = agent.invoke(Command(resume=for_intent("completed")), THREAD)
+
+        assert "__interrupt__" not in done
+        assert done["messages"][-1].content == "Paid, thanks!"
+        values = agent.get_state(THREAD).values
+        assert values["agentcore_payments_checkouts"] == {INTENT_ID: "completed"}
+        assert not values.get(checkout_tools.PENDING_STATE_KEY)
+        client.create_payment_intent.assert_called_once()
+
+    async def test_new_message_while_paused_pauses_on_the_same_checkout_async(
+        self, client: MagicMock
+    ) -> None:
+        agent = checkout_agent(_make_middleware(client))
+        user = {"messages": [{"role": "user", "content": "buy"}]}
+        await agent.ainvoke(user, THREAD)
+
+        again = await agent.ainvoke(user, THREAD)
+
+        assert again["__interrupt__"][0].value["payment_intent_id"] == INTENT_ID
+        reads(client, **PAID)
+        done = await agent.ainvoke(Command(resume=for_intent("completed")), THREAD)
+        assert tool_result(done)["outcome"] == "completed"
+        client.create_payment_intent.assert_called_once()
+
+    @pytest.mark.parametrize("limit", [{"run_limit": 1}, {"thread_limit": 1}])
+    def test_pauses_when_another_middleware_ends_the_run(
+        self, client: MagicMock, limit: dict[str, int]
+    ) -> None:
+        """A middleware listed first can end the run before the model runs again, so
+        the pause before the model is skipped. The run pauses before it ends."""
+        agent = limited_agent(client, **limit)
+
+        paused = pause(agent)
+
+        assert paused["__interrupt__"][0].value["payment_intent_id"] == INTENT_ID
+        again = say(agent, "where is my payment page?")
+        assert again["__interrupt__"][0].value["payment_intent_id"] == INTENT_ID
+        reads(client, **PAID)
+        done = agent.invoke(Command(resume=for_intent("completed")), THREAD)
+        assert "__interrupt__" not in done
+        assert tool_result(done)["outcome"] == "completed"
+        values = agent.get_state(THREAD).values
+        assert values["agentcore_payments_checkouts"] == {INTENT_ID: "completed"}
+        assert not values.get(checkout_tools.PENDING_STATE_KEY)
+        client.create_payment_intent.assert_called_once()
+
+    async def test_pauses_when_another_middleware_ends_the_run_async(
+        self, client: MagicMock
+    ) -> None:
+        agent = limited_agent(client, run_limit=1)
+        user = {"messages": [{"role": "user", "content": "buy"}]}
+
+        paused = await agent.ainvoke(user, THREAD)
+
+        assert paused["__interrupt__"][0].value["payment_intent_id"] == INTENT_ID
+        reads(client, **PAID)
+        done = await agent.ainvoke(Command(resume=for_intent("completed")), THREAD)
+        assert tool_result(done)["outcome"] == "completed"
+        client.create_payment_intent.assert_called_once()
+
+    def test_model_sees_only_the_outcome(self, client: MagicMock) -> None:
+        """The tool message saved before the pause is replaced, not followed, by the
+        outcome."""
+        agent = checkout_agent(_make_middleware(client))
+        pause(agent)
+        say(agent, "is it done?")
+        reads(client, **PAID)
+
+        done = agent.invoke(Command(resume=for_intent("completed")), THREAD)
+
+        kinds = [type(m).__name__ for m in done["messages"]]
+        assert kinds == [
+            "HumanMessage",
+            "AIMessage",
+            "ToolMessage",
+            "HumanMessage",
+            "AIMessage",
+        ]
+        tool_messages = [m for m in done["messages"] if isinstance(m, ToolMessage)]
+        assert json.loads(tool_messages[0].content)["outcome"] == "completed"  # type: ignore[arg-type]
+        assert tool_messages[0].tool_call_id == "call_1"
+
+    @pytest.mark.parametrize(
+        ("earlier", "starts"), [({"status": "CREATED"}, True), (PAID, False)]
+    )
+    def test_checkout_left_waiting_is_read_before_a_new_one(
+        self, client: MagicMock, earlier: dict[str, Any], starts: bool
+    ) -> None:
+        """If a checkout is still recorded as waiting, for example after the app moved
+        the thread past the pause, the next checkout reads it first."""
+        agent = checkout_agent(_make_middleware(client))
+        # Saved as the model's step: private state isn't accepted as input.
+        agent.update_state(
+            THREAD,
+            {
+                "messages": [AIMessage("Anything else?")],
+                "agentcore_payments_checkouts": {OTHER_INTENT_ID: "awaiting_payment"},
+            },
+            as_node="model",
+        )
+
+        def get_payment_intent(**kwargs: Any) -> dict[str, Any]:
+            return {
+                "paymentIntent": {
+                    **intent(**earlier),
+                    "paymentIntentId": kwargs["paymentIntentId"],
+                }
+            }
+
+        client.get_payment_intent.side_effect = get_payment_intent
+
+        out = pause(agent)
+
+        assert (
+            client.get_payment_intent.call_args_list[0].kwargs["paymentIntentId"]
+            == OTHER_INTENT_ID
+        )
+        if starts:
+            cancelled = client.cancel_payment_intent.call_args.kwargs
+            assert cancelled["paymentIntentId"] == OTHER_INTENT_ID
+            assert out["__interrupt__"][0].value["payment_intent_id"] == INTENT_ID
+        else:
+            assert "has been paid" in tool_result(out)["error"]
+            client.create_payment_intent.assert_not_called()
+
+
+class TestUserIdPerRun:
+    """With user_id_resolver, one agent serves many buyers."""
+
+    def resolver_agent(self, client: MagicMock) -> tuple[Any, Any]:
+        middleware = _make_middleware(
+            client, user_id=None, user_id_resolver=lambda context: context["user_id"]
+        )
+        return middleware, checkout_agent(middleware)
+
+    def test_each_checkout_uses_the_runs_buyer(self, client: MagicMock) -> None:
+        middleware, agent = self.resolver_agent(client)
+        user = {"messages": [{"role": "user", "content": "buy"}]}
+
+        agent.invoke(user, THREAD, context={"user_id": "buyer-a"})
+        # The backend resumes without the buyer's context: the checkout keeps its buyer.
+        reads(client, **AT_PAYMENT_FORM)
+        resume(agent, "cancelled")
+
+        assert client.create_payment_intent.call_args.kwargs["userId"] == "buyer-a"
+        assert client.get_payment_intent.call_args.kwargs["userId"] == "buyer-a"
+        cancelled = client.cancel_payment_intent.call_args.kwargs
+        assert cancelled["userId"] == "buyer-a"
+        assert cancelled["clientToken"] == checkout_tools._derive_client_token(
+            middleware.config, INTENT_ID, "cancel", user_id="buyer-a"
+        )
+
+        other_thread: Any = {"configurable": {"thread_id": "thread-2"}}
+        second = checkout_agent(middleware)
+        second.invoke(user, other_thread, context={"user_id": "buyer-b"})
+        assert client.create_payment_intent.call_args.kwargs["userId"] == "buyer-b"
+
+    def test_status_reads_use_the_runs_buyer(self, client: MagicMock) -> None:
+        middleware = _make_middleware(
+            client, user_id=None, user_id_resolver=lambda context: context["user_id"]
+        )
+        agent = _make_agent(
+            middleware,
+            [
+                tool_call("create_checkout", CART, "call_1"),
+                AIMessage("ok"),
+                tool_call("get_payment_intent", {"payment_intent_id": INTENT_ID}, "c2"),
+                AIMessage("ok"),
+            ],
+        )
+        context = {"user_id": "buyer-a"}
+        agent.invoke(
+            {"messages": [{"role": "user", "content": "buy"}]}, THREAD, context=context
+        )
+        resume(agent, "cancelled")
+        client.get_payment_intent.reset_mock()
+
+        agent.invoke(
+            {"messages": [{"role": "user", "content": "status?"}]},
+            THREAD,
+            context=context,
+        )
+
+        assert client.get_payment_intent.call_args.kwargs["userId"] == "buyer-a"
+
+    @pytest.mark.parametrize("resolved", [None, "", "  ", 42, RuntimeError("no user")])
+    def test_resolver_failure_starts_nothing(
+        self, client: MagicMock, resolved: Any, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        def resolver(context: Any) -> Any:
+            if isinstance(resolved, Exception):
+                raise resolved
+            return resolved
+
+        agent = checkout_agent(
+            _make_middleware(client, user_id=None, user_id_resolver=resolver)
+        )
+
+        with caplog.at_level(logging.ERROR):
+            out = pause(agent)
+
+        assert "store error" in tool_result(out)["error"]
+        assert not out.get("__interrupt__")
+        client.create_payment_intent.assert_not_called()
+        assert "user_id_resolver failed" in caplog.text
+
+    def test_backend_calls_take_the_buyer(self, client: MagicMock) -> None:
+        backend = _make_backend(
+            client, user_id=None, user_id_resolver=lambda context: "unused"
+        )
+        reads(client, status="CREATED", approval="BUYER_APPROVAL_CONFIRMED")
+        client.initiate_payment_intent.return_value = {"partnerIntentData": {}}
+        client.create_buyer_approval_url.return_value = {"buyerApprovalUrl": "u"}
+
+        backend.create_buyer_approval_url(
+            INTENT_ID, "https://acme.example.com", user_id="buyer-b"
+        )
+        backend.initiate_payment_intent(INTENT_ID, user_id="buyer-b")
+        backend.authorize_payment_intent(INTENT_ID, user_id="buyer-b")
+        backend.capture_payment_intent(INTENT_ID, user_id="buyer-b")
+
+        for method in (
+            client.create_buyer_approval_url,
+            client.get_payment_intent,
+            client.initiate_payment_intent,
+            client.authorize_payment_intent,
+            client.capture_payment_intent,
+        ):
+            assert method.call_args.kwargs["userId"] == "buyer-b"
+        token = client.authorize_payment_intent.call_args.kwargs["clientToken"]
+        assert token == checkout_tools._derive_client_token(
+            backend.config, INTENT_ID, "authorize", user_id="buyer-b"
+        )
+
+    @pytest.mark.parametrize(
+        ("user_id", "error"), [(None, "Pass the buyer's user_id"), ("  ", "whitespace")]
+    )
+    def test_backend_needs_the_buyer_with_a_resolver(
+        self, client: MagicMock, user_id: str | None, error: str
+    ) -> None:
+        backend = _make_backend(
+            client, user_id=None, user_id_resolver=lambda context: "unused"
+        )
+
+        for call in (
+            lambda: backend.create_buyer_approval_url(
+                INTENT_ID, "https://acme.example.com", user_id=user_id
+            ),
+            lambda: backend.initiate_payment_intent(INTENT_ID, user_id=user_id),
+            lambda: backend.authorize_payment_intent(INTENT_ID, user_id=user_id),
+            lambda: backend.capture_payment_intent(INTENT_ID, user_id=user_id),
+        ):
+            with pytest.raises(ValueError, match=error):
+                call()
+        client.get_payment_intent.assert_not_called()
+
+    def test_token_for_a_buyer_matches_a_config_for_that_buyer(self) -> None:
+        """Tokens don't change for apps that set user_id in the config."""
+        derive = checkout_tools._derive_client_token
+        assert derive(_make_config(), "a", user_id="buyer-2") == derive(
+            _make_config(user_id="buyer-2"), "a"
+        )
+        assert derive(_make_config(), "a", user_id="buyer-2") != derive(
+            _make_config(), "a"
+        )
