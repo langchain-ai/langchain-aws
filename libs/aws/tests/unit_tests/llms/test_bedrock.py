@@ -1319,6 +1319,58 @@ async def test_request_metadata_passed_to_async_invoke_model_with_response_strea
     assert json.loads(call_kwargs["requestMetadata"]) == REQUEST_METADATA
 
 
+@pytest.mark.asyncio
+async def test_guardrails_and_service_tier_passed_to_async_stream(
+    anthropic_streaming_response_with_close,
+) -> None:
+    mock_client = MagicMock()
+    mock_client.invoke_model_with_response_stream.return_value = (
+        anthropic_streaming_response_with_close
+    )
+
+    llm = BedrockLLM(
+        client=mock_client,
+        model="us.anthropic.claude-sonnet-5-5",
+        region="us-west-2",
+        guardrails={
+            "guardrailIdentifier": "gr-123",
+            "guardrailVersion": "1",
+            "trace": True,
+        },
+        service_tier="priority",
+    )
+    async for _ in llm._aprepare_input_and_invoke_stream(prompt="Hello"):
+        pass
+
+    call_kwargs = mock_client.invoke_model_with_response_stream.call_args.kwargs
+    assert call_kwargs["guardrailIdentifier"] == "gr-123"
+    assert call_kwargs["guardrailVersion"] == "1"
+    assert call_kwargs["trace"] == "ENABLED"
+    assert call_kwargs["serviceTier"] == "priority"
+
+
+@pytest.mark.asyncio
+async def test_no_guardrails_or_service_tier_omitted_from_async_stream(
+    anthropic_streaming_response_with_close,
+) -> None:
+    mock_client = MagicMock()
+    mock_client.invoke_model_with_response_stream.return_value = (
+        anthropic_streaming_response_with_close
+    )
+
+    llm = BedrockLLM(
+        client=mock_client,
+        model="us.anthropic.claude-sonnet-5-5",
+        region="us-west-2",
+    )
+    async for _ in llm._aprepare_input_and_invoke_stream(prompt="Hello"):
+        pass
+
+    call_kwargs = mock_client.invoke_model_with_response_stream.call_args.kwargs
+    for key in ("guardrailIdentifier", "guardrailVersion", "trace", "serviceTier"):
+        assert key not in call_kwargs
+
+
 def _anthropic_stream_with_error(error_type: str) -> list:
     events = [
         {"type": "message_start", "message": {"usage": {"input_tokens": 3}}},
