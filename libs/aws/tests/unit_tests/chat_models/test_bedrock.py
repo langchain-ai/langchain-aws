@@ -3142,3 +3142,75 @@ def test_amazon_ergo_invoke_uses_openai_chat_format() -> None:
     assert "inputText" not in body
     assert "textGenerationConfig" not in body
     assert result.content == "hi"
+
+
+def _tool_call_turn(tool_call_id: str) -> AIMessage:
+    return AIMessage(  # type: ignore[misc]
+        content="",
+        tool_calls=[{"name": "lookup", "args": {}, "id": tool_call_id}],
+    )
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["ValueError: no such city", [{"type": "text", "text": "ValueError"}]],
+)
+def test__format_anthropic_messages_tool_message_error_status(content: Any) -> None:
+    """A failed tool call (`status="error"`) reaches Claude as `is_error: true`."""
+    messages = [
+        HumanMessage("weather?"),  # type: ignore[misc]
+        _tool_call_turn("t1"),
+        ToolMessage(content=content, tool_call_id="t1", status="error"),  # type: ignore[misc]
+    ]
+
+    _, actual = _format_anthropic_messages(messages)
+
+    tool_result = actual[-1]["content"][0]
+    assert tool_result["type"] == "tool_result"
+    assert tool_result["tool_use_id"] == "t1"
+    assert tool_result["is_error"] is True
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["sunny", [{"type": "text", "text": "sunny"}]],
+)
+def test__format_anthropic_messages_tool_message_success_status(content: Any) -> None:
+    messages = [
+        HumanMessage("weather?"),  # type: ignore[misc]
+        _tool_call_turn("t1"),
+        ToolMessage(content=content, tool_call_id="t1"),  # type: ignore[misc]
+    ]
+
+    _, actual = _format_anthropic_messages(messages)
+
+    assert "is_error" not in actual[-1]["content"][0]
+
+
+def test__format_anthropic_messages_keeps_tool_result_fields() -> None:
+    """`is_error` and `cache_control` set on a tool_result block are sent on."""
+    messages = [
+        HumanMessage("weather?"),  # type: ignore[misc]
+        _tool_call_turn("t1"),
+        HumanMessage(  # type: ignore[misc]
+            [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": "t1",
+                    "is_error": True,
+                    "cache_control": {"type": "ephemeral"},
+                    "content": [{"type": "text", "text": "timeout"}],
+                }
+            ]
+        ),
+    ]
+
+    _, actual = _format_anthropic_messages(messages)
+
+    assert actual[-1]["content"][0] == {
+        "type": "tool_result",
+        "tool_use_id": "t1",
+        "is_error": True,
+        "cache_control": {"type": "ephemeral"},
+        "content": [{"type": "text", "text": "timeout"}],
+    }
