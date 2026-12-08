@@ -398,6 +398,30 @@ class ValkeyVectorStore(VectorStore):
 
         return docs
 
+    def _similarity_search_with_relevance_scores(
+        self,
+        query: str,
+        k: int = 4,
+        **kwargs: Any,
+    ) -> List[Tuple[Document, float]]:
+        """Return docs and relevance scores in the range [0, 1].
+
+        `similarity_search_with_score` already converts each distance with
+        `relevance_score_fn`, so its scores are returned as they are. The base
+        implementation would apply a relevance function to them a second time,
+        and has none to apply since this store does not override
+        `_select_relevance_score_fn`.
+
+        Args:
+            query: Query text.
+            k: Number of results to return.
+            **kwargs: Passed to `similarity_search_with_score`, e.g. `filter`.
+
+        Returns:
+            List of (document, relevance score) tuples.
+        """
+        return self.similarity_search_with_score(query, k=k, **kwargs)
+
     @classmethod
     def from_texts(
         cls: Type[ValkeyVectorStore],
