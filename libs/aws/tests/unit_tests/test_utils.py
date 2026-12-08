@@ -1,11 +1,15 @@
 import os
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Generator, List, Tuple
 from unittest import mock
 
 import pytest
 from botocore.config import Config
+from botocore.credentials import (
+    DeferredRefreshableCredentials,
+    RefreshableCredentials,
+)
 from botocore.exceptions import UnknownServiceError
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from pydantic import SecretStr
@@ -1436,6 +1440,78 @@ def test_bedrock_api_key_provider_caps_ttl_to_cred_lifetime() -> None:
         provider()
 
     assert m_provide.call_args[1]["expiry"] == timedelta(seconds=300)
+
+
+_CREDENTIALS_NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
+def _provide_token_kwargs(credentials: Any) -> Dict[str, Any]:
+    """Mint a key with ``credentials`` as what the default chain resolves."""
+    fake_session = mock.MagicMock()
+    fake_session.get_credentials.return_value = credentials
+
+    with (
+        mock.patch(
+            "aws_bedrock_token_generator.provide_token", return_value="tok"
+        ) as m_provide,
+        mock.patch("botocore.session.Session", return_value=fake_session),
+    ):
+        provider = _BedrockApiKeyProvider(region="us-east-1")
+        assert provider() == "tok"
+
+    return m_provide.call_args[1]
+
+
+def test_bedrock_api_key_provider_caps_ttl_for_deferred_credentials() -> None:
+    """Web identity (IRSA), AssumeRole and SSO credentials load on first use."""
+    credentials = DeferredRefreshableCredentials(
+        refresh_using=lambda: {
+            "access_key": "ASIA_TEST",
+            "secret_key": "SECRET_TEST",
+            "token": "TOKEN_TEST",
+            "expiry_time": (_CREDENTIALS_NOW + timedelta(hours=1)).isoformat(),
+        },
+        method="assume-role-with-web-identity",
+        time_fetcher=lambda: _CREDENTIALS_NOW,
+    )
+
+    kwargs = _provide_token_kwargs(credentials)
+
+    assert kwargs["expiry"] == timedelta(hours=1)
+    assert kwargs["aws_credentials_provider"].load() is credentials
+
+
+def test_bedrock_api_key_provider_caps_ttl_for_loaded_credentials() -> None:
+    """Credentials that already carry an expiry are not refreshed again."""
+    refresh_using = mock.Mock()
+    credentials = RefreshableCredentials(
+        access_key="ASIA_TEST",
+        secret_key="SECRET_TEST",
+        token="TOKEN_TEST",
+        expiry_time=_CREDENTIALS_NOW + timedelta(minutes=30),
+        refresh_using=refresh_using,
+        method="iam-role",
+        time_fetcher=lambda: _CREDENTIALS_NOW,
+    )
+
+    kwargs = _provide_token_kwargs(credentials)
+
+    assert kwargs["expiry"] == timedelta(minutes=30)
+    refresh_using.assert_not_called()
+
+
+def test_bedrock_api_key_provider_raises_deferred_credentials_load_error() -> None:
+    credentials = DeferredRefreshableCredentials(
+        refresh_using=mock.Mock(side_effect=RuntimeError("sts unavailable")),
+        method="assume-role-with-web-identity",
+    )
+    fake_session = mock.MagicMock()
+    fake_session.get_credentials.return_value = credentials
+
+    with mock.patch("botocore.session.Session", return_value=fake_session):
+        provider = _BedrockApiKeyProvider(region="us-east-1")
+        with pytest.raises(RuntimeError, match="sts unavailable"):
+            provider()
 
 
 def test_bedrock_api_key_provider_advisory_failure_keeps_token() -> None:
