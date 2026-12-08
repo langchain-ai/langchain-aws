@@ -614,19 +614,54 @@ class DynamoDBVectorStore(VectorStore):
         unique_ids = list(dict.fromkeys(ids))
         for i in range(0, len(unique_ids), 100):
             chunk = unique_ids[i : i + 100]
-            resp = self.client.batch_get_item(
-                RequestItems={
-                    self.table_name: {"Keys": [{_PK_ATTR: {"S": id_}} for id_ in chunk]}
-                }
-            )
             found = {
                 item[_PK_ATTR]["S"]: item
-                for item in resp.get("Responses", {}).get(self.table_name, [])
+                for item in self._batch_get_items(
+                    [{_PK_ATTR: {"S": id_}} for id_ in chunk]
+                )
             }
             for id_ in chunk:
                 if id_ in found:
                     docs.append(self._item_to_document(found[id_]))
         return docs
+
+    def _batch_get_items(self, keys: list[dict]) -> list[dict]:
+        """Fetch items with BatchGetItem, retrying keys it leaves unprocessed.
+
+        BatchGetItem returns a partial result whenever it is throttled or the
+        response would exceed 16 MB, listing the keys it skipped under
+        `UnprocessedKeys`. Those keys must be requested again; treating them as
+        missing silently drops documents that exist.
+
+        Args:
+            keys: Primary keys to fetch, at most 100.
+
+        Returns:
+            The items found, in no particular order.
+
+        Raises:
+            RuntimeError: If keys are still unprocessed after the retries.
+        """
+        items: list[dict] = []
+        request: dict = {self.table_name: {"Keys": keys}}
+        attempts = 0
+        while True:
+            resp = self.client.batch_get_item(RequestItems=request)
+            items.extend(resp.get("Responses", {}).get(self.table_name, []))
+            unprocessed = resp.get("UnprocessedKeys", {}).get(self.table_name)
+            if not unprocessed or not unprocessed.get("Keys"):
+                return items
+            attempts += 1
+            if attempts > 8:
+                raise RuntimeError(
+                    f"BatchGetItem left {len(unprocessed['Keys'])} unprocessed "
+                    f"keys after {attempts} retries."
+                )
+            delay = min(2**attempts * 0.05, 2.0)
+            time.sleep(random.uniform(0, delay))
+            # Resend the service's own entry: it carries the original
+            # projection and consistency settings.
+            request = {self.table_name: unprocessed}
 
     # ------------------------------------------------------------------
     # Search path
