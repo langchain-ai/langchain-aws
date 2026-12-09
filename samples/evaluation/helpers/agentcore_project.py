@@ -143,7 +143,9 @@ def _costs(project: Project, session_ids: list[str]) -> dict[str, float]:
     """`session_id -> estimated USD`, summed from the `aws.cost.total` AgentCore adds to each span.
 
     Estimates use public prices, not your bill. Runtime compute is added to a session
-    15 to 35 minutes after it ends, so a fresh total is mostly model inference.
+    15 to 35 minutes after it ends, so a fresh total is mostly model inference. A session
+    with no cost spans is left out rather than counted as free: the query failed, or
+    the region does not report cost yet.
     """
     logs = boto3.client("logs", region_name=project.region)
     now = int(time.time())
@@ -155,7 +157,13 @@ def _costs(project: Project, session_ids: list[str]) -> dict[str, float]:
     while (got := logs.get_query_results(queryId=query["queryId"]))["status"] in ("Scheduled", "Running"):
         time.sleep(2)
     rows = [{f["field"]: f["value"] for f in row} for row in got["results"]]
-    return {r["sid"]: float(r.get("usd") or 0) for r in rows}
+    return {r["sid"]: float(r["usd"]) for r in rows if r.get("usd")}
+
+
+def _mean_cost(costs: dict[str, float], runs: list[dict]) -> float | None:
+    """Mean estimated USD over sessions that reported a cost, or None if none did."""
+    known = [costs[r["session_id"]] for r in runs if r["session_id"] in costs]
+    return statistics.mean(known) if known else None
 
 
 def ab_test(project: Project, *, name: str, control, treatment, prompt: str, n: int = 16,
@@ -198,7 +206,7 @@ def ab_test(project: Project, *, name: str, control, treatment, prompt: str, n: 
         arms[arm] = {"sessions": len(rs), "completed": sum(bool(r["result"]) for r in rs),
                      "recursion": sum("Recursion" in r["error"] for r in rs),
                      "goal_success": statistics.mean(scores[r["session_id"]][2] for r in rs) if rs else 0.0,
-                     "usd_per_session": statistics.mean(costs.get(r["session_id"], 0.0) for r in rs) if rs else 0.0,
+                     "usd_per_session": _mean_cost(costs, rs),
                      "answers": [r["result"] for r in rs if r["result"]]}
     return {"arms": arms, "analysis": got.get("results")}
 
