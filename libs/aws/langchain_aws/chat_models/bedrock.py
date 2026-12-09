@@ -839,7 +839,8 @@ class ChatPromptAdapter:
             prompt = convert_messages_to_prompt_qwen(messages=messages)
         else:
             raise NotImplementedError(
-                f"Provider {provider} model does not support chat."
+                f"ChatBedrock doesn't support {provider} models through "
+                "InvokeModel. Please try using ChatBedrockConverse instead."
             )
         return prompt
 
