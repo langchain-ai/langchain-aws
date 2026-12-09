@@ -18,7 +18,7 @@ from typing import (
     Union,
 )
 
-from botocore.exceptions import EventStreamError
+from botocore.exceptions import ClientError, EventStreamError
 from langchain_core.callbacks import (
     AsyncCallbackManagerForLLMRun,
     CallbackManagerForLLMRun,
@@ -121,6 +121,31 @@ def _raise_stream_error(stream_response: Dict[str, Any]) -> None:
             }
         },
         "InvokeModelWithResponseStream",
+    )
+
+
+_REQUEST_FORMAT_ERRORS = (
+    "Malformed input request",
+    "Failed to deserialize the JSON body",
+    "The provided request is not valid",
+)
+
+
+def _add_converse_hint(error: Exception, model_id: str) -> None:
+    """Point to `ChatBedrockConverse` when InvokeModel rejects the request format."""
+    if not isinstance(error, ClientError):
+        return
+    details = error.response.get("Error", {})
+    message = str(details.get("Message", ""))
+    if details.get("Code") != "ValidationException" or not any(
+        marker in message for marker in _REQUEST_FORMAT_ERRORS
+    ):
+        return
+    error.add_note(
+        f"{model_id} may not support the request format that BedrockLLM and "
+        "ChatBedrock send to InvokeModel. Use ChatBedrockConverse, which works "
+        "with all Bedrock text models. If you set model_kwargs, also check "
+        "that the model accepts them."
     )
 
 
@@ -1192,6 +1217,7 @@ class BedrockBase(BaseLanguageModel, ABC):
             logger.debug(f"Response received from Bedrock: {response}")
         except Exception as e:
             logger.exception("Error raised by bedrock service")
+            _add_converse_hint(e, self.model_id)
             if run_manager is not None:
                 run_manager.on_llm_error(e)
             raise e
@@ -1337,6 +1363,7 @@ class BedrockBase(BaseLanguageModel, ABC):
 
         except Exception as e:
             logger.exception("Error raised by bedrock service")
+            _add_converse_hint(e, self.model_id)
             if run_manager is not None:
                 run_manager.on_llm_error(e)
             raise e
@@ -1415,10 +1442,16 @@ class BedrockBase(BaseLanguageModel, ABC):
         if self.request_metadata:
             request_options["requestMetadata"] = json.dumps(self.request_metadata)
 
-        response = await asyncio.get_running_loop().run_in_executor(
-            None,
-            lambda: self.client.invoke_model_with_response_stream(**request_options),
-        )
+        try:
+            response = await asyncio.get_running_loop().run_in_executor(
+                None,
+                lambda: self.client.invoke_model_with_response_stream(
+                    **request_options
+                ),
+            )
+        except ClientError as e:
+            _add_converse_hint(e, self.model_id)
+            raise
 
         try:
             async for chunk in LLMInputOutputAdapter.aprepare_output_stream(

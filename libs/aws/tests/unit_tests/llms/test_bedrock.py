@@ -5,12 +5,14 @@ from typing import AsyncGenerator, Dict, Optional
 from unittest.mock import MagicMock, patch
 
 import pytest
+from botocore.exceptions import ClientError
 from langchain_core.messages import AIMessageChunk
 
 from langchain_aws import BedrockLLM
 from langchain_aws.llms.bedrock import (
     ALTERNATION_ERROR,
     LLMInputOutputAdapter,
+    _add_converse_hint,
     _human_assistant_format,
 )
 
@@ -1122,6 +1124,84 @@ def test_stream_closes_response_body_on_exception() -> None:
         list(llm._prepare_input_and_invoke_stream(prompt="Hello"))
 
     mock_body.close.assert_called_once()
+
+
+def _validation_error(message: str, code: str = "ValidationException") -> ClientError:
+    return ClientError({"Error": {"Code": code, "Message": message}}, "InvokeModel")
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Malformed input request: #: required key [messages] not found",
+        "Failed to deserialize the JSON body into the target type: missing field",
+        "The provided request is not valid",
+    ],
+)
+def test_add_converse_hint_for_request_format_errors(message: str) -> None:
+    error = _validation_error(message)
+    _add_converse_hint(error, "zai.glm-4.7")
+    assert "ChatBedrockConverse" in error.__notes__[0]
+    assert "zai.glm-4.7" in error.__notes__[0]
+    assert str(error).endswith(message)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        _validation_error("The provided model identifier is invalid."),
+        _validation_error("Malformed input request", code="AccessDeniedException"),
+        ValueError("Malformed input request"),
+    ],
+)
+def test_add_converse_hint_ignores_other_errors(error: Exception) -> None:
+    _add_converse_hint(error, "zai.glm-4.7")
+    assert not getattr(error, "__notes__", None)
+
+
+def test_invoke_request_format_error_points_to_converse() -> None:
+    mock_client = MagicMock()
+    mock_client.invoke_model.side_effect = _validation_error(
+        "Failed to deserialize the JSON body into the target type"
+    )
+    llm = BedrockLLM(client=mock_client, model="zai.glm-4.7", region="us-west-2")
+
+    with pytest.raises(ClientError) as exc_info:
+        llm.invoke("Hello")
+
+    assert "ChatBedrockConverse" in exc_info.value.__notes__[0]
+
+
+def test_stream_request_format_error_points_to_converse() -> None:
+    mock_client = MagicMock()
+    mock_client.invoke_model_with_response_stream.side_effect = _validation_error(
+        "Malformed input request: #: required key [messages] not found"
+    )
+    llm = BedrockLLM(
+        client=mock_client, model="amazon.nova-micro-v1:0", region="us-west-2"
+    )
+
+    with pytest.raises(ClientError) as exc_info:
+        list(llm.stream("Hello"))
+
+    assert "ChatBedrockConverse" in exc_info.value.__notes__[0]
+
+
+@pytest.mark.asyncio
+async def test_astream_request_format_error_points_to_converse() -> None:
+    mock_client = MagicMock()
+    mock_client.invoke_model_with_response_stream.side_effect = _validation_error(
+        "Failed to deserialize the JSON body into the target type"
+    )
+    llm = BedrockLLM(
+        client=mock_client, model="us.xai.grok-4.7", region="us-west-2", streaming=True
+    )
+
+    with pytest.raises(ClientError) as exc_info:
+        async for _ in llm._aprepare_input_and_invoke_stream(prompt="Hello"):
+            pass
+
+    assert "ChatBedrockConverse" in exc_info.value.__notes__[0]
 
 
 @pytest.mark.asyncio
