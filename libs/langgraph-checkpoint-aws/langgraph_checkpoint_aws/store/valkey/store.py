@@ -28,7 +28,11 @@ from valkey.connection import ConnectionPool  # type: ignore[import-untyped]
 
 # Import AsyncValkeyStore for convenience
 from .async_store import AsyncValkeyStore
-from .base import BaseValkeyStore, ValkeyIndexConfig
+from .base import (
+    BaseValkeyStore,
+    ValkeyIndexConfig,
+    _list_namespaces_scan_pattern,
+)
 from .constants import SCAN_COUNT_BATCH_SIZE
 from .document_utils import DocumentProcessor
 from .exceptions import EmbeddingGenerationError
@@ -678,17 +682,8 @@ class ValkeyStore(BaseValkeyStore):
     def _handle_list(self, op: ListNamespacesOp) -> list[tuple[str, ...]]:
         """Handle list namespaces operation."""
         try:
-            # Build patterns based on match conditions with langgraph: prefix
-            patterns = ["langgraph:*"]  # Default pattern with prefix
-
-            if op.match_conditions:
-                patterns = []
-                for condition in op.match_conditions:
-                    path = "/".join(str(p) for p in condition.path)
-                    if condition.match_type == "prefix":
-                        patterns.append(f"langgraph:{path}*")
-                    else:  # suffix
-                        patterns.append(f"langgraph:*{path}")
+            # One coarse SCAN pattern; _handle_list_core matches namespaces exactly
+            patterns = [_list_namespaces_scan_pattern(op.match_conditions)]
 
             # Collect all keys from patterns
             all_keys = []
@@ -708,26 +703,7 @@ class ValkeyStore(BaseValkeyStore):
                     logger.error(f"Error scanning pattern {pattern}: {e}")
                     continue
 
-            # Remove langgraph: prefix from keys before extracting namespaces
-            cleaned_keys = []
-            for key in all_keys:
-                if key.startswith("langgraph:"):
-                    cleaned_keys.append(key[10:])  # Remove "langgraph:" prefix
-                else:
-                    cleaned_keys.append(key)
-
-            # Extract namespaces using base class method
-            # Type ignore: list[str] is compatible with list[bytes | str] at runtime
-            namespaces = self._extract_namespaces_from_keys(cleaned_keys, op.max_depth)  # type: ignore[arg-type]
-
-            # Convert to sorted list and apply pagination
-            namespace_list = sorted(list(namespaces))
-
-            # Apply offset and limit
-            start_idx = op.offset or 0
-            end_idx = start_idx + (op.limit or len(namespace_list))
-
-            return namespace_list[start_idx:end_idx]
+            return self._handle_list_core(op, all_keys)
 
         except Exception as e:
             logger.error(f"Error listing namespaces: {e}")
