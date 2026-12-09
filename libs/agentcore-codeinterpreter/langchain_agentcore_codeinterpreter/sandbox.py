@@ -214,7 +214,9 @@ def _is_session_ended(exc: ClientError) -> bool:
         code == "ResourceNotFoundException"
         or (code == "ValidationException" and "is not active" in message)
         or (code == "ConflictException" and "already terminated" in message)
-        # A call still running when the session times out is cut off with this.
+        # A call still running at the session timeout is cut off with this. The
+        # text is not in the AgentCore docs (seen in #1566); checking for status
+        # TERMINATED with GetCodeInterpreterSession would not depend on it.
         or (
             code == "ConflictException"
             and "exceeded the configured session timeout" in message
