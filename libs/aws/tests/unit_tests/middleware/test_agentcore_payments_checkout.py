@@ -2266,6 +2266,52 @@ class TestPauseAfterTheCheckoutIsSaved:
         assert tool_result(done)["outcome"] == "completed"
         client.create_payment_intent.assert_called_once()
 
+    def test_subagent_with_its_own_checkpointer_pauses_on_the_same_checkout(
+        self, client: MagicMock
+    ) -> None:
+        """A checkout agent called from another agent's tool keeps its checkouts
+        between calls when compiled with ``checkpointer=True``."""
+        child_model = ScriptedModel(
+            responses=[tool_call("create_checkout", CART), AIMessage("Paid!")]
+        )
+        child: Any = create_agent(
+            model=child_model,
+            tools=[],
+            middleware=[_make_middleware(client)],
+            checkpointer=True,
+        )
+
+        @tool
+        def shop(request: str) -> str:
+            """Hand the purchase to the checkout agent."""
+            out = child.invoke({"messages": [{"role": "user", "content": request}]})
+            return str(out["messages"][-1].content)
+
+        parent: Any = create_agent(
+            model=ScriptedModel(
+                responses=[
+                    tool_call("shop", {"request": "buy"}, "p1"),
+                    tool_call("shop", {"request": "buy again"}, "p2"),
+                    AIMessage("Done."),
+                ]
+            ),
+            tools=[shop],
+            checkpointer=InMemorySaver(),
+        )
+        pause(parent)
+
+        again = say(parent, "the page didn't load, try again")
+
+        assert again["__interrupt__"][0].value["payment_intent_id"] == INTENT_ID
+        assert child_model.index == 1  # the child's model didn't run again
+        client.create_payment_intent.assert_called_once()
+        reads(client, **PAID)
+        done = parent.invoke(Command(resume=for_intent("completed")), THREAD)
+        assert "__interrupt__" not in done
+        assert done["messages"][-1].content == "Done."
+        client.create_payment_intent.assert_called_once()
+        client.cancel_payment_intent.assert_not_called()
+
     @pytest.mark.parametrize("limit", [{"run_limit": 1}, {"thread_limit": 1}])
     def test_pauses_when_another_middleware_ends_the_run(
         self, client: MagicMock, limit: dict[str, int]

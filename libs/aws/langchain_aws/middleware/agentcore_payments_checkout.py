@@ -125,7 +125,9 @@ class AgentCorePaymentsCheckoutConfig:
             with ``user_id``. Return the same ``user_id`` for every run of a thread,
             and pass it to the backend's methods. Pass the same context when you
             resume with ``Command(resume=...)``: tools that run after the resume call
-            the resolver again.
+            the resolver again. Like ``user_id``, not sent with bearer auth: to serve
+            many buyers with bearer auth, ``token_provider`` must return the current
+            buyer's token.
         region: AWS Region of the payment manager.
         agent_name: Agent name sent with every call.
         bearer_token: Static JWT for CUSTOM_JWT auth. Mutually exclusive with
@@ -269,9 +271,21 @@ class AgentCorePaymentsCheckoutMiddleware(AgentMiddleware):
     a checkpointer, because the run pauses while the buyer pays: ``create_checkout``
     records the checkout, then the run pauses before the next model call. While a
     checkout waits, new input to the thread pauses the run again on the same checkout
-    and the model doesn't answer; to drop the checkout, resume with ``"cancelled"``
-    and its payment intent ID. List this middleware before middleware that can end
-    the run early, such as ``ModelCallLimitMiddleware``.
+    and the model doesn't answer.
+
+    Resume with ``Command(resume={"status": ..., "payment_intent_id": ...})``, where
+    ``status`` is ``"completed"``, ``"cancelled"``, ``"rejected"``, ``"expired"`` or
+    ``"failed"``; to drop the checkout, resume with ``"cancelled"``. A result for
+    another payment intent is ignored and the run stays paused. A result without
+    ``payment_intent_id`` isn't applied: the checkout ends ``"unknown"``, and the next
+    checkout reads it again before it starts.
+
+    List this middleware before middleware that can end the run early or raise, such
+    as ``ModelCallLimitMiddleware``. Checkouts are recorded in the thread's state, so
+    add the middleware to the agent that owns the thread; if that agent runs as a
+    subagent, compile it with ``checkpointer=True`` so it keeps them between calls. A
+    fork of the thread from before a checkout, for example to edit an earlier message,
+    has no record of that checkout.
 
     The middleware creates, reads and cancels payment intents. Your backend creates
     buyer approval URLs and starts, authorizes and captures payments with
@@ -416,8 +430,9 @@ class AgentCorePaymentsCheckoutBackend:
     ``boto3_session`` for a backend IAM role that the agent can't use. With
     ``CUSTOM_JWT`` authorization, AgentCore authorizes each call with the token, not
     with IAM policies, so any valid token, including the agent's, can call every
-    operation. The backend's own ``bearer_token`` or ``token_provider`` (otherwise it
-    uses the config's) gives it a separate identity, not separate permissions. Never
+    operation. AgentCore reads the buyer from the token, so the backend's own
+    ``bearer_token`` or ``token_provider`` (otherwise it uses the config's) must
+    identify the same buyer; it doesn't give the backend separate permissions. Never
     expose its methods as tools, and never pass their results to the agent or log
     them.
 
@@ -477,9 +492,10 @@ class AgentCorePaymentsCheckoutBackend:
                 "AgentCorePaymentsCheckoutBackend has no credentials of its own: it "
                 "uses the config's token or the default AWS credentials, which the "
                 "agent may also use. With AWS_IAM auth, pass boto3_session for a "
-                "backend role the agent can't use. With CUSTOM_JWT auth, pass "
-                "bearer_token or token_provider for a separate identity; any valid "
-                "token can still call every operation."
+                "backend role the agent can't use. With CUSTOM_JWT auth, any valid "
+                "token, including the agent's, can call every operation; a "
+                "bearer_token or token_provider for the backend must identify the "
+                "same buyer."
             )
         self.payment_manager = _make_payment_manager(
             config, boto3_session, bearer_token, token_provider

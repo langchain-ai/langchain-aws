@@ -245,9 +245,9 @@ def _tool_call_token(
     The tool can run again for the same tool call, for example when a middleware
     pauses the run around it, when the call is retried, or in a run that 1.10.2 paused
     inside it, so AgentCore calls must reuse the token from the first execution. The
-    token is derived from the thread, the AI
-    message that issued the tool call, and the tool call ID, so it is identical on
-    resume but differs across checkouts, even when a model reuses tool call IDs.
+    token is derived from the thread, the AI message that issued the tool call, and
+    the tool call ID, so it is identical on resume but differs across checkouts, even
+    when a model reuses tool call IDs.
 
     Raises:
         ValueError: If the run has no thread_id, so it can't be paused and resumed.
