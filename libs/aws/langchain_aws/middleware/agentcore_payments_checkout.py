@@ -40,6 +40,7 @@ try:
         lift_paid_hold,
         make_create_checkout_tool,
         make_get_payment_intent_tool,
+        refuse_checkout_with_other_calls,
         wait_for_buyer,
     )
 except ImportError as e:
@@ -272,8 +273,8 @@ class AgentCorePaymentsCheckoutMiddleware(AgentMiddleware):
     and its payment intent ID. List this middleware before middleware that can end
     the run early, such as ``ModelCallLimitMiddleware``.
 
-    The tools create, read and cancel payment intents. Your backend creates buyer
-    approval URLs and starts, authorizes and captures payments with
+    The middleware creates, reads and cancels payment intents. Your backend creates
+    buyer approval URLs and starts, authorizes and captures payments with
     ``AgentCorePaymentsCheckoutBackend``.
 
     Example:
@@ -338,6 +339,14 @@ class AgentCorePaymentsCheckoutMiddleware(AgentMiddleware):
         """Pause while the buyer pays for a checkout, then report how it ended."""
         return await await_buyer(self, state)
 
+    def after_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
+        """Refuse a checkout that shares the model's message with other tool calls."""
+        return refuse_checkout_with_other_calls(state)
+
+    async def aafter_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
+        """Refuse a checkout that shares the model's message with other tool calls."""
+        return refuse_checkout_with_other_calls(state)
+
     def after_agent(self, state: Any, runtime: Any) -> dict[str, Any] | None:
         """Pause before the run ends if a checkout is still waiting for the buyer.
 
@@ -380,6 +389,10 @@ class AgentCorePaymentsCheckoutMiddleware(AgentMiddleware):
 
         Returns:
             ``buyerApprovalUrl`` and ``expiresAt``.
+
+        Raises:
+            ValueError: If ``user_id`` is whitespace-only, or is missing when the
+                config sets ``user_id_resolver``.
         """
         return self.payment_manager.create_buyer_approval_url(
             payment_intent_id=payment_intent_id,
@@ -496,6 +509,10 @@ class AgentCorePaymentsCheckoutBackend:
 
         Returns:
             ``buyerApprovalUrl`` and ``expiresAt``.
+
+        Raises:
+            ValueError: If ``user_id`` is whitespace-only, or is missing when the
+                config sets ``user_id_resolver``.
         """
         return self.payment_manager.create_buyer_approval_url(
             payment_intent_id=payment_intent_id,
@@ -532,6 +549,8 @@ class AgentCorePaymentsCheckoutBackend:
         Raises:
             BuyerApprovalNotConfirmedError: If ``buyerApprovalStatus`` isn't
                 ``BUYER_APPROVAL_CONFIRMED``.
+            ValueError: If ``user_id`` is whitespace-only, or is missing when the
+                config sets ``user_id_resolver``.
         """
         buyer = _user_id_for_call(self.config, user_id)
         intent = self.payment_manager.get_payment_intent(
@@ -577,6 +596,10 @@ class AgentCorePaymentsCheckoutBackend:
 
         Returns:
             ``paymentIntent`` and, for an ``INSTANT`` capture, ``capture``.
+
+        Raises:
+            ValueError: If ``user_id`` is whitespace-only, or is missing when the
+                config sets ``user_id_resolver``.
         """
         buyer = _user_id_for_call(self.config, user_id)
         return self.payment_manager.authorize_payment_intent(
@@ -612,6 +635,10 @@ class AgentCorePaymentsCheckoutBackend:
         Returns:
             ``paymentIntent`` and ``capture``. A ``CAPTURE_PENDING`` capture has not
             settled.
+
+        Raises:
+            ValueError: If ``user_id`` is whitespace-only, or is missing when the
+                config sets ``user_id_resolver``.
         """
         buyer = _user_id_for_call(self.config, user_id)
         if client_token is None:
