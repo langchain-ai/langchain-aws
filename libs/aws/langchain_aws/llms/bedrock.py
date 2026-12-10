@@ -277,7 +277,7 @@ def _nova_stream_chunk(stream_response: Dict[str, Any]) -> GenerationChunk:
             "cacheReadInputTokenCount": usage.get("cacheReadInputTokenCount", 0),
             "cacheWriteInputTokenCount": usage.get("cacheWriteInputTokenCount", 0),
         }
-    return GenerationChunk(text=text, generation_info=generation_info or None)
+    return GenerationChunk(text=text, generation_info=generation_info)
 
 
 def _combine_generation_info_for_llm_result(

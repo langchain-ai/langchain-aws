@@ -865,6 +865,31 @@ def test_prepare_output_stream_for_nova() -> None:
     }
 
 
+def test_bedrock_llm_nova_stream_with_guardrail_trace() -> None:
+    """Guardrail tracing reads every chunk's generation_info, so none can be None."""
+    events = [
+        {"messageStart": {"role": "assistant"}},
+        {"contentBlockDelta": {"delta": {"text": "Hi"}, "contentBlockIndex": 0}},
+        {"messageStop": {"stopReason": "end_turn"}},
+    ]
+    mock_client = MagicMock()
+    mock_client.invoke_model_with_response_stream.return_value = {
+        "body": [{"chunk": {"bytes": json.dumps(e).encode()}} for e in events]
+    }
+    llm = BedrockLLM(
+        client=mock_client,
+        model="us.amazon.nova-2-lite-v1:0",
+        region="us-east-1",
+        guardrails={
+            "guardrailIdentifier": "gr-123",
+            "guardrailVersion": "1",
+            "trace": True,
+        },
+    )
+
+    assert "".join(llm.stream("Hello")) == "Hi"
+
+
 @pytest.mark.parametrize(
     "model_id", ["amazon.nova-micro-v1:0", "us.amazon.nova-2-lite-v1:0"]
 )
