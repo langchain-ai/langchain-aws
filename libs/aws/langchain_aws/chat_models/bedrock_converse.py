@@ -129,6 +129,7 @@ _BEDROCK_CONTENT_BLOCK_KEYS = frozenset(
 )
 
 _MAX_CACHE_POINTS = 4
+_MEDIA_BLOCK_KEYS = ("document", "image", "video", "audio")
 _MODEL_PROFILES = cast("ModelProfileRegistry", _PROFILES)
 
 
@@ -828,8 +829,10 @@ class ChatBedrockConverse(BaseChatModel):
                     isinstance(b, dict) and ("toolResult" in b or "toolUse" in b)
                     for b in last_content
                 )
-                if not has_tool_block and not any(
-                    _is_cache_point(b) for b in last_content
+                if (
+                    not has_tool_block
+                    and not _ends_with_media_block(last_content)
+                    and not any(_is_cache_point(b) for b in last_content)
                 ):
                     last_content.append(cache_block)
                     budget -= 1
@@ -860,6 +863,7 @@ class ChatBedrockConverse(BaseChatModel):
                     penultimate_content
                     and "reasoningContent" in penultimate_content[-1]
                 )
+                and not _ends_with_media_block(penultimate_content)
             ):
                 penultimate_content.append(cache_block)
 
@@ -4060,6 +4064,13 @@ def _is_cache_point(cache_point: Any) -> bool:
     if cache_point_data is None:
         return False
     return cache_point_data.get("type") is not None
+
+
+def _ends_with_media_block(content: List[Any]) -> bool:
+    """Bedrock rejects a cachePoint that directly follows a media block."""
+    if not content or not isinstance(content[-1], dict):
+        return False
+    return any(key in content[-1] for key in _MEDIA_BLOCK_KEYS)
 
 
 def _count_cache_points(
