@@ -13,7 +13,7 @@ from unittest.mock import patch
 import pytest
 
 pytest.importorskip("valkey")
-pytest.importorskip("orjson")
+pytest.importorskip("meteorjson")
 pytest.importorskip("fakeredis")
 
 import fakeredis

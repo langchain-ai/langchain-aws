@@ -4,14 +4,14 @@ import pytest
 
 # Skip entire module if valkey not available
 pytest.importorskip("valkey")
-pytest.importorskip("orjson")
+pytest.importorskip("meteorjson")
 
 # Now safe to import these
 import json
 from datetime import datetime
 from unittest.mock import Mock, patch
 
-import orjson
+import meteorjson as orjson
 from langgraph.store.base import (
     GetOp,
     Item,

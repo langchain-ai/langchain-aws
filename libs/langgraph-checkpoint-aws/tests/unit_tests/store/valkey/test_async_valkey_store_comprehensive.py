@@ -16,7 +16,7 @@ from langgraph.store.base import (
 # Check for optional dependencies
 try:
     import fakeredis  # noqa: F401
-    import orjson
+    import meteorjson as orjson
     import valkey  # noqa: F401
     from valkey.exceptions import ValkeyError
 

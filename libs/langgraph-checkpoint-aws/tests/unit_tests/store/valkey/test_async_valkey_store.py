@@ -5,7 +5,7 @@ import pytest
 
 # Skip entire module if valkey not available
 pytest.importorskip("valkey")
-pytest.importorskip("orjson")
+pytest.importorskip("meteorjson")
 
 # Now safe to import these
 from datetime import datetime

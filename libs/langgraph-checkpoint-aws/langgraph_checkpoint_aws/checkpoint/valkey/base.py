@@ -9,7 +9,7 @@ import random
 from collections.abc import Sequence
 from typing import Any, cast
 
-import orjson
+import meteorjson as orjson
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import (
     WRITES_IDX_MAP,

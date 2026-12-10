@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
-import orjson
+import meteorjson as orjson
 
 from .constants import (
     HASH_FIELD_CREATED_AT,

@@ -700,7 +700,7 @@ class HashSearchAdapter:
                     if not value:
                         continue
 
-                    import orjson
+                    import meteorjson as orjson
 
                     doc_data = orjson.loads(value)
 
@@ -808,7 +808,7 @@ class HashSearchAdapter:
                     if not value:
                         continue
 
-                    import orjson
+                    import meteorjson as orjson
 
                     doc_data = orjson.loads(value)
 
@@ -876,7 +876,7 @@ class HashSearchAdapter:
                 # Parse JSON document
                 from datetime import datetime
 
-                import orjson
+                import meteorjson as orjson
 
                 parsed_data = orjson.loads(value_data)
                 parsed_value = parsed_data.get("value", {})
@@ -938,7 +938,7 @@ class HashSearchAdapter:
                 # Parse document
                 from datetime import datetime
 
-                import orjson
+                import meteorjson as orjson
 
                 parsed_data = orjson.loads(value_data)
                 value = parsed_data.get("value", {})
