@@ -13,7 +13,7 @@ from langgraph_checkpoint_aws import AsyncValkeySaver
 
 # Check for optional dependencies
 try:
-    import orjson  # noqa: F401
+    import meteorjson as orjson  # noqa: F401
     import valkey  # noqa: F401
     from valkey.asyncio import Valkey as AsyncValkey  # noqa: F401
     from valkey.asyncio.connection import ConnectionPool as AsyncConnectionPool
@@ -29,7 +29,7 @@ except ImportError:
 pytestmark = pytest.mark.skipif(
     not VALKEY_AVAILABLE,
     reason=(
-        "valkey and orjson dependencies not available. "
+        "valkey and meteorjson dependencies not available. "
         "Install with: pip install 'langgraph-checkpoint-aws[valkey]'"
     ),
 )

@@ -22,10 +22,10 @@ from .base import _PUT_WRITES_MAX_ATTEMPTS, _SCAN_COUNT, BaseValkeySaver
 
 # Conditional imports for optional dependencies
 try:
-    import orjson
+    import meteorjson as orjson
 except ImportError as e:
     raise ImportError(
-        "The 'orjson' package is required to use ValkeySaver. "
+        "The 'meteorjson' package is required to use ValkeySaver. "
         "Install it with: pip install 'langgraph-checkpoint-aws[valkey]'"
     ) from e
 

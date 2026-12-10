@@ -8,7 +8,7 @@ from typing import Any, TypedDict, cast
 import pytest
 
 pytest.importorskip("valkey")
-pytest.importorskip("orjson")
+pytest.importorskip("meteorjson")
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph

@@ -4,12 +4,12 @@ import pytest
 
 # Skip entire module if valkey not available
 pytest.importorskip("valkey")
-pytest.importorskip("orjson")
+pytest.importorskip("meteorjson")
 
 # Now safe to import these
 from unittest.mock import Mock, patch
 
-import orjson
+import meteorjson as orjson
 
 from langgraph_checkpoint_aws import ValkeyValidationError
 from langgraph_checkpoint_aws.store.valkey.base import BaseValkeyStore
