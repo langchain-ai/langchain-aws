@@ -139,6 +139,33 @@ def _scores(project: Project, ab_id: str) -> dict[str, tuple[str, str, float]]:
     return {r["sid"]: (r["arm"], r["at"].replace(" ", "T"), float(r.get("score") or 0)) for r in rows}
 
 
+def _costs(project: Project, session_ids: list[str]) -> dict[str, float]:
+    """`session_id -> estimated USD`, summed from the `aws.cost.total` AgentCore adds to each span.
+
+    Estimates use public prices, not your bill. Runtime compute is added to a session
+    15 to 35 minutes after it ends, so a fresh total is mostly model inference. A session
+    with no cost spans is left out rather than counted as free: the query failed, or
+    the region does not report cost yet.
+    """
+    logs = boto3.client("logs", region_name=project.region)
+    now = int(time.time())
+    ids = ",".join(json.dumps(s) for s in session_ids)
+    query = logs.start_query(
+        logGroupName=project.log_group, startTime=now - 3 * 3600, endTime=now,
+        queryString=f"filter attributes.session.id in [{ids}] "
+                    "| stats sum(attributes.aws.cost.total) as usd by attributes.session.id as sid")
+    while (got := logs.get_query_results(queryId=query["queryId"]))["status"] in ("Scheduled", "Running"):
+        time.sleep(2)
+    rows = [{f["field"]: f["value"] for f in row} for row in got["results"]]
+    return {r["sid"]: float(r["usd"]) for r in rows if r.get("usd")}
+
+
+def _mean_cost(costs: dict[str, float], runs: list[dict]) -> float | None:
+    """Mean estimated USD over sessions that reported a cost, or None if none did."""
+    known = [costs[r["session_id"]] for r in runs if r["session_id"] in costs]
+    return statistics.mean(known) if known else None
+
+
 def ab_test(project: Project, *, name: str, control, treatment, prompt: str, n: int = 16,
             timeout_s: float = 3600) -> dict:
     """Run one A/B test end to end: start it, send `n` sessions, wait for scores, stop it.
@@ -172,12 +199,14 @@ def ab_test(project: Project, *, name: str, control, treatment, prompt: str, n: 
             break
         time.sleep(60)
     _cli("eval", "ab-test", "stop", "--id", ab_id, cwd=project.root, check=False)
+    costs = _costs(project, [r["session_id"] for r in runs])
     arms = {}
     for arm in ("C", "T1"):
         rs = [r for r in runs if scores.get(r["session_id"], ("",))[0] == arm]
         arms[arm] = {"sessions": len(rs), "completed": sum(bool(r["result"]) for r in rs),
                      "recursion": sum("Recursion" in r["error"] for r in rs),
                      "goal_success": statistics.mean(scores[r["session_id"]][2] for r in rs) if rs else 0.0,
+                     "usd_per_session": _mean_cost(costs, rs),
                      "answers": [r["result"] for r in rs if r["result"]]}
     return {"arms": arms, "analysis": got.get("results")}
 
