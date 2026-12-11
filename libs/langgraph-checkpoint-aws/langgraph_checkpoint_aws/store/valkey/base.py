@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Mapping
 from typing import Any, NotRequired
 
@@ -12,6 +13,7 @@ from langgraph.store.base import (
     IndexConfig,
     Item,
     ListNamespacesOp,
+    MatchCondition,
     PutOp,
     SearchItem,
     TTLConfig,
@@ -358,20 +360,14 @@ class BaseValkeyStore(BaseStore):
                 # Handle other types by converting to string
                 key = str(key_bytes)
 
-            # Extract namespace from key
-            parts = key.split("/")
+            # Extract namespace from key (the last part is the item key)
+            namespace = tuple(key.split("/")[:-1])
 
-            # Apply max_depth if specified
-            if max_depth and len(parts) > max_depth:
-                parts = parts[:max_depth]
+            # Apply max_depth to the namespace, not to the namespace + key
+            if max_depth is not None:
+                namespace = namespace[:max_depth]
 
-            # Create namespace tuple (excluding the last part which is the key)
-            if len(parts) > 1:
-                namespace = tuple(parts[:-1])
-                namespaces.add(namespace)
-            elif len(parts) == 1:
-                # Single level key, add empty namespace
-                namespaces.add(tuple())
+            namespaces.add(namespace)
 
         return namespaces
 
@@ -482,13 +478,19 @@ class BaseValkeyStore(BaseStore):
             else:
                 cleaned_keys.append(key)
 
-        # Extract namespaces using base class method
-        # Note: cleaned_keys is list[str] but method expects Sequence[bytes | str]
+        # Match on the full namespace first, then truncate to max_depth, like
+        # InMemoryStore. The SCAN pattern is only a coarse pre-filter.
         # Type ignore: list[str] is compatible with list[bytes | str] at runtime
-        namespaces = self._extract_namespaces_from_keys(cleaned_keys, op.max_depth)  # type: ignore[arg-type]
+        namespaces = self._extract_namespaces_from_keys(cleaned_keys)  # type: ignore[arg-type]
+        conditions = op.match_conditions or ()
+        matched = {
+            ns[: op.max_depth] if op.max_depth is not None else ns
+            for ns in namespaces
+            if all(_namespace_matches(ns, c) for c in conditions)
+        }
 
         # Convert to sorted list and apply pagination
-        namespace_list = sorted(list(namespaces))
+        namespace_list = sorted(matched)
 
         # Apply offset and limit
         start_idx = op.offset or 0
@@ -600,3 +602,42 @@ class BaseValkeyStore(BaseStore):
             await aset_client_info(self.client)
         except Exception as e:
             raise ValkeyConnectionError(f"Failed to set client info: {e}") from e
+
+
+_GLOB_SPECIAL = re.compile(r"([\\*?\[\]])")
+
+
+def _namespace_matches(namespace: tuple[str, ...], condition: MatchCondition) -> bool:
+    """Element-wise prefix/suffix match with ``*`` wildcards, as in InMemoryStore."""
+    path = tuple(condition.path)
+    if len(namespace) < len(path):
+        return False
+    if condition.match_type == "prefix":
+        pairs = zip(namespace, path, strict=False)
+    elif condition.match_type == "suffix":
+        pairs = zip(reversed(namespace), reversed(path), strict=False)
+    else:
+        raise ValueError(f"Unsupported match type: {condition.match_type}")
+    return all(p == "*" or n == p for n, p in pairs)
+
+
+def _list_namespaces_scan_pattern(
+    match_conditions: tuple[MatchCondition, ...] | None,
+) -> str:
+    """SCAN pattern for list_namespaces.
+
+    Narrows the scan to the literal leading elements of a prefix condition.
+    The namespaces found are still matched exactly by ``_namespace_matches``.
+    """
+    for condition in match_conditions or ():
+        if condition.match_type != "prefix":
+            continue
+        lead: list[str] = []
+        for part in condition.path:
+            if part == "*":
+                break
+            lead.append(str(part))
+        if lead:
+            escaped = _GLOB_SPECIAL.sub(r"\\\1", "/".join(lead))
+            return f"langgraph:{escaped}/*"
+    return "langgraph:*"
