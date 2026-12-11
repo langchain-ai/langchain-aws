@@ -4,6 +4,7 @@ import re
 from typing import Any, Tuple, Type, cast
 from unittest.mock import patch
 
+import anthropic
 import pytest
 from anthropic.types import RawMessageDeltaEvent, RawMessageStopEvent
 from langchain_anthropic.data._profiles import _PROFILES as ANTHROPIC_PROFILES
@@ -235,6 +236,35 @@ def test_chat_anthropic_bedrock_uses_utils() -> None:
     assert client_params["aws_secret_key"] == expected_params["aws_secret_key"]
     assert client_params["max_retries"] == expected_params["max_retries"]
     assert client_params["timeout"] == expected_params["timeout"]
+
+
+@pytest.mark.skipif(
+    "Timeout"
+    not in str(ChatAnthropicBedrock.model_fields["default_request_timeout"].annotation),
+    reason="langchain-anthropic < 1.9 only accepts seconds",
+)
+@pytest.mark.parametrize("auth_mode", ["sigv4", "api_key"])
+def test_chat_anthropic_bedrock_accepts_timeout_object(auth_mode: str) -> None:
+    """langchain-anthropic 1.9 allows an `anthropic.Timeout`, not just seconds."""
+    timeout = anthropic.Timeout(30.0, connect=5.0)
+    kwargs: dict[str, Any] = (
+        {"bedrock_api_key": SecretStr("key")} if auth_mode == "api_key" else {}
+    )
+    model = ChatAnthropicBedrock(  # type: ignore[call-arg]
+        model=BEDROCK_MODEL_NAME,
+        region_name="us-east-1",
+        default_request_timeout=timeout,
+        auth_mode=auth_mode,
+        **kwargs,
+    )
+    assert model._client_params["timeout"] == timeout
+
+
+@pytest.mark.parametrize("timeout", [0, -1])
+def test_create_bedrock_client_params_ignores_non_positive_timeout(
+    timeout: float,
+) -> None:
+    assert "timeout" not in _create_bedrock_client_params(timeout=timeout)
 
 
 def test_chat_anthropic_bedrock_get_ls_params() -> None:
