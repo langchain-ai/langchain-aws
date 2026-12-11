@@ -1770,16 +1770,18 @@ class ChatBedrockConverse(BaseChatModel):
         for tool in custom_tools:
             if _is_cache_point(tool):
                 formatted_custom_tools.append(tool)
-            else:
-                try:
-                    formatted_custom_tools.append(
-                        convert_to_openai_tool(tool, strict=strict)
-                    )
-                except Exception:
-                    formatted = _format_tools([tool])[0]
-                    if strict is not None and "toolSpec" in formatted:
-                        formatted["toolSpec"]["strict"] = strict  # type: ignore[assignment]
-                    formatted_custom_tools.append(formatted)
+                continue
+            if isinstance(tool, dict) and "toolSpec" in tool:
+                # Keep the bound function name visible to LangGraph and preserve
+                # Bedrock's strict flag when adapting its native schema.
+                tool = dict(tool["toolSpec"])
+                tool["parameters"] = tool.pop("inputSchema")["json"]
+                if strict is not None:
+                    tool["strict"] = strict
+                elif tool.get("strict") is False:
+                    # Some Bedrock models reject even a disabled strict flag.
+                    del tool["strict"]
+            formatted_custom_tools.append(convert_to_openai_tool(tool, strict=strict))
 
         return self.bind(
             tools=formatted_custom_tools,
