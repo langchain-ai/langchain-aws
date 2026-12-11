@@ -12,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from langchain_core._api import deprecated
 from langchain_core._api.beta_decorator import beta
 
 try:
@@ -35,9 +36,12 @@ try:
         CheckoutState,
         _capture_token,
         _derive_client_token,
+        await_buyer,
         lift_paid_hold,
         make_create_checkout_tool,
         make_get_payment_intent_tool,
+        refuse_checkout_with_other_calls,
+        wait_for_buyer,
     )
 except ImportError as e:
     msg = (
@@ -111,10 +115,19 @@ class AgentCorePaymentsCheckoutConfig:
         merchant_website: Merchant website shown to the buyer.
         capture_strategy: ``"INSTANT"`` (capture when the payment is authorized) or
             ``"FUTURE"`` (authorize now; your backend captures later).
-        user_id: Buyer identity, fixed for this middleware, so create one per buyer.
-            Required with IAM (SigV4) auth, where only the same ``user_id`` can read or
-            act on a payment intent. Not sent with bearer auth, where the service reads
-            the buyer from the token.
+        user_id: Buyer identity for every run. With IAM (SigV4) auth, only the same
+            ``user_id`` can read or act on a payment intent, so one of ``user_id`` and
+            ``user_id_resolver`` is required. Not sent with bearer auth, where the
+            service reads the buyer from the token.
+        user_id_resolver: Returns the buyer's ``user_id`` for a run, so one agent can
+            serve many buyers. Called with the run's context (the ``context`` passed to
+            ``agent.invoke``); it must return a non-empty string. Mutually exclusive
+            with ``user_id``. Return the same ``user_id`` for every run of a thread,
+            and pass it to the backend's methods. Pass the same context when you
+            resume with ``Command(resume=...)``: tools that run after the resume call
+            the resolver again. Like ``user_id``, not sent with bearer auth: to serve
+            many buyers with bearer auth, ``token_provider`` must return the current
+            buyer's token.
         region: AWS Region of the payment manager.
         agent_name: Agent name sent with every call.
         bearer_token: Static JWT for CUSTOM_JWT auth. Mutually exclusive with
@@ -130,6 +143,7 @@ class AgentCorePaymentsCheckoutConfig:
     merchant_website: str | None = None
     capture_strategy: str | CaptureStrategy = CaptureStrategy.INSTANT.value
     user_id: str | None = None
+    user_id_resolver: Callable[[Any], str] | None = None
     region: str | None = None
     agent_name: str | None = None
     bearer_token: str | None = field(default=None, repr=False)
@@ -172,19 +186,54 @@ class AgentCorePaymentsCheckoutConfig:
         if self.token_provider is not None and not callable(self.token_provider):
             msg = "token_provider must be callable"
             raise ValueError(msg)
+        if self.user_id_resolver is not None:
+            if self.user_id is not None:
+                msg = "user_id and user_id_resolver are mutually exclusive"
+                raise ValueError(msg)
+            if not callable(self.user_id_resolver):
+                msg = "user_id_resolver must be callable"
+                raise ValueError(msg)
+            if _is_async_callable(self.user_id_resolver):
+                msg = "user_id_resolver must be synchronous"
+                raise TypeError(msg)
         if (
             not self.user_id
+            and self.user_id_resolver is None
             and self.bearer_token is None
             and self.token_provider is None
         ):
             msg = (
                 "user_id is required for SigV4 auth "
-                "(when bearer_token/token_provider not set)"
+                "(when bearer_token/token_provider not set); "
+                "or set user_id_resolver"
             )
             raise ValueError(msg)
         if self.user_id and not self.user_id.strip():
             msg = "user_id cannot be whitespace-only"
             raise ValueError(msg)
+
+
+def _user_id_for_call(
+    config: AgentCorePaymentsCheckoutConfig, user_id: str | None
+) -> str | None:
+    """Return the buyer for a direct call: ``user_id``, or the config's.
+
+    Raises:
+        ValueError: If ``user_id`` is whitespace-only, or is missing when the config
+            sets ``user_id_resolver`` and so has no fixed buyer.
+    """
+    if user_id is not None:
+        if not user_id.strip():
+            msg = "user_id cannot be whitespace-only"
+            raise ValueError(msg)
+        return user_id
+    if config.user_id_resolver is not None:
+        msg = (
+            "Pass the buyer's user_id: the config sets user_id_resolver, so it has no "
+            "fixed user_id"
+        )
+        raise ValueError(msg)
+    return config.user_id
 
 
 def _make_payment_manager(
@@ -219,11 +268,28 @@ class AgentCorePaymentsCheckoutMiddleware(AgentMiddleware):
         This class is in beta. Its interface may change in a future release.
 
     Registers two tools: ``create_checkout`` and ``get_payment_intent``. The agent needs
-    a checkpointer, because ``create_checkout`` pauses the run while the buyer pays.
+    a checkpointer, because the run pauses while the buyer pays: ``create_checkout``
+    records the checkout, then the run pauses before the next model call. While a
+    checkout waits, new input to the thread pauses the run again on the same checkout
+    and the model doesn't answer.
 
-    The tools create, read and cancel payment intents, and ``create_buyer_approval_url``
-    creates approval URLs. Your backend starts, authorizes and captures payments with
-    ``AgentCorePaymentsCheckoutBackend`` under a separate role.
+    Resume with ``Command(resume={"status": ..., "payment_intent_id": ...})``, where
+    ``status`` is ``"completed"``, ``"cancelled"``, ``"rejected"``, ``"expired"`` or
+    ``"failed"``; to drop the checkout, resume with ``"cancelled"``. A result for
+    another payment intent is ignored and the run stays paused. A result without
+    ``payment_intent_id`` isn't applied: the checkout ends ``"unknown"``, and the next
+    checkout reads it again before it starts.
+
+    List this middleware before middleware that can end the run early or raise, such
+    as ``ModelCallLimitMiddleware``. Checkouts are recorded in the thread's state, so
+    add the middleware to the agent that owns the thread; if that agent runs as a
+    subagent, compile it with ``checkpointer=True`` so it keeps them between calls. A
+    fork of the thread from before a checkout, for example to edit an earlier message,
+    has no record of that checkout.
+
+    The middleware creates, reads and cancels payment intents. Your backend creates
+    buyer approval URLs and starts, authorizes and captures payments with
+    ``AgentCorePaymentsCheckoutBackend``.
 
     Example:
         ```python
@@ -279,48 +345,98 @@ class AgentCorePaymentsCheckoutMiddleware(AgentMiddleware):
         """Allow checkouts again in a new run, after one was paid in the last run."""
         return lift_paid_hold(state)
 
+    def before_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
+        """Pause while the buyer pays for a checkout, then report how it ended."""
+        return wait_for_buyer(self, state)
+
+    async def abefore_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
+        """Pause while the buyer pays for a checkout, then report how it ended."""
+        return await await_buyer(self, state)
+
+    def after_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
+        """Refuse a checkout that shares the model's message with other tool calls."""
+        return refuse_checkout_with_other_calls(state)
+
+    async def aafter_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
+        """Refuse a checkout that shares the model's message with other tool calls."""
+        return refuse_checkout_with_other_calls(state)
+
+    def after_agent(self, state: Any, runtime: Any) -> dict[str, Any] | None:
+        """Pause before the run ends if a checkout is still waiting for the buyer.
+
+        Another middleware can end the run before the model runs again, for example
+        when a model call limit is reached, so ``before_model`` doesn't pause. The
+        model sees the outcome on the next run.
+        """
+        return wait_for_buyer(self, state)
+
+    async def aafter_agent(self, state: Any, runtime: Any) -> dict[str, Any] | None:
+        """Pause before the run ends if a checkout is still waiting for the buyer."""
+        return await await_buyer(self, state)
+
+    @deprecated(
+        since="1.10.3",
+        alternative="AgentCorePaymentsCheckoutBackend.create_buyer_approval_url",
+        removal="2.0.0",
+    )
     def create_buyer_approval_url(
         self,
         payment_intent_id: str,
         parent_origin: str,
         client_token: str | None = None,
+        *,
+        user_id: str | None = None,
     ) -> BuyerApprovalUrlResult:
-        """Create a Buyer Approval URL for a paused checkout.
+        """Create a Buyer Approval URL with the agent's credentials.
 
-        Called by your backend, never exposed as a tool: the URL is a bearer credential
-        meant only for the buyer's browser. Pass it to the Buyer Approval browser SDK on
-        the page at ``parent_origin``; don't log or store it.
+        Use ``AgentCorePaymentsCheckoutBackend.create_buyer_approval_url`` instead, so
+        the agent's role doesn't need ``CreateBuyerApprovalUrl``: whoever can create the
+        URL can approve the payment intent without the buyer.
 
         Args:
             payment_intent_id: The ``payment_intent_id`` from the checkout interrupt.
             parent_origin: Origin of the checkout page that embeds the approval widget.
             client_token: Idempotency token. Each call returns a new URL unless you pass
                 the same token.
+            user_id: The buyer's ``user_id``. Required when the config sets
+                ``user_id_resolver``; otherwise the config's.
 
         Returns:
             ``buyerApprovalUrl`` and ``expiresAt``.
+
+        Raises:
+            ValueError: If ``user_id`` is whitespace-only, or is missing when the
+                config sets ``user_id_resolver``.
         """
         return self.payment_manager.create_buyer_approval_url(
             payment_intent_id=payment_intent_id,
             parent_origin=parent_origin,
-            user_id=self.config.user_id,
+            user_id=_user_id_for_call(self.config, user_id),
             client_token=client_token,
         )
 
 
 @beta()
 class AgentCorePaymentsCheckoutBackend:
-    """Start, authorize and capture checkout payments from your backend.
+    """Approve, start, authorize and capture checkout payments from your backend.
 
     !!! warning "Beta"
         This class is in beta. Its interface may change in a future release.
 
-    Initiating, authorizing and capturing move money, so these calls are not tools.
-    AgentCore does not restrict them to your backend; your credentials do. Give this
-    class credentials the agent can't use: a ``boto3_session`` for a backend IAM
-    role, or with JWT auth its own ``bearer_token`` or ``token_provider`` (otherwise
-    it uses the config's). Never expose its methods as tools, and never pass their
-    results to the agent or log them.
+    Initiating, authorizing and capturing move money, and whoever can create a buyer
+    approval URL can approve the payment without the buyer, so these calls are not
+    tools. AgentCore does not restrict them to your backend; your credentials do, and
+    only when the payment manager uses ``AWS_IAM`` authorization: give this class a
+    ``boto3_session`` for a backend IAM role that the agent can't use. With
+    ``CUSTOM_JWT`` authorization, AgentCore authorizes each call with the token, not
+    with IAM policies, so any valid token, including the agent's, can call every
+    operation. AgentCore reads the buyer from the token, so the backend's own
+    ``bearer_token`` or ``token_provider`` (otherwise it uses the config's) must
+    identify the same buyer; it doesn't give the backend separate permissions. Never
+    expose its methods as tools, and never pass their results to the agent or log
+    them.
+
+    With ``user_id_resolver`` in the config, pass each call the buyer's ``user_id``.
 
     Example:
         ```python
@@ -328,6 +444,10 @@ class AgentCorePaymentsCheckoutBackend:
 
         backend = AgentCorePaymentsCheckoutBackend(config, boto3_session=session)
 
+        approval = backend.create_buyer_approval_url(
+            payment_intent_id, parent_origin="https://shop.example.com"
+        )  # send approval["buyerApprovalUrl"] only to the buyer's browser
+        # ... the buyer approves in the browser ...
         payment = backend.initiate_payment_intent(payment_intent_id)
         browser_data = payment["partnerIntentData"]  # send only to the buyer's browser
         # ... the buyer pays in the browser ...
@@ -371,15 +491,58 @@ class AgentCorePaymentsCheckoutBackend:
             logger.warning(
                 "AgentCorePaymentsCheckoutBackend has no credentials of its own: it "
                 "uses the config's token or the default AWS credentials, which the "
-                "agent may also use. Pass bearer_token or token_provider with token "
-                "auth, or boto3_session with IAM auth, to give it a separate identity."
+                "agent may also use. With AWS_IAM auth, pass boto3_session for a "
+                "backend role the agent can't use. With CUSTOM_JWT auth, any valid "
+                "token, including the agent's, can call every operation; a "
+                "bearer_token or token_provider for the backend must identify the "
+                "same buyer."
             )
         self.payment_manager = _make_payment_manager(
             config, boto3_session, bearer_token, token_provider
         )
 
+    def create_buyer_approval_url(
+        self,
+        payment_intent_id: str,
+        parent_origin: str,
+        client_token: str | None = None,
+        *,
+        user_id: str | None = None,
+    ) -> BuyerApprovalUrlResult:
+        """Create a Buyer Approval URL for a paused checkout.
+
+        The URL is a bearer credential: whoever opens it can approve the payment intent.
+        Pass it only to the Buyer Approval browser SDK on the page at
+        ``parent_origin``; don't log or store it, and never give it to the agent.
+
+        Args:
+            payment_intent_id: The ``payment_intent_id`` from the checkout interrupt.
+            parent_origin: Origin of the checkout page that embeds the approval widget.
+            client_token: Idempotency token. Each call returns a new URL unless you pass
+                the same token.
+            user_id: The buyer's ``user_id``. Required when the config sets
+                ``user_id_resolver``; otherwise the config's.
+
+        Returns:
+            ``buyerApprovalUrl`` and ``expiresAt``.
+
+        Raises:
+            ValueError: If ``user_id`` is whitespace-only, or is missing when the
+                config sets ``user_id_resolver``.
+        """
+        return self.payment_manager.create_buyer_approval_url(
+            payment_intent_id=payment_intent_id,
+            parent_origin=parent_origin,
+            user_id=_user_id_for_call(self.config, user_id),
+            client_token=client_token,
+        )
+
     def initiate_payment_intent(
-        self, payment_intent_id: str, client_token: str | None = None
+        self,
+        payment_intent_id: str,
+        client_token: str | None = None,
+        *,
+        user_id: str | None = None,
     ) -> InitiatePaymentIntentResult:
         """Start the payment provider session after the buyer approves.
 
@@ -391,6 +554,8 @@ class AgentCorePaymentsCheckoutBackend:
             client_token: Idempotency token. By default it is derived from the payment
                 intent, so a repeated call (for example, a page reload) returns the same
                 provider session instead of starting a second one.
+            user_id: The buyer's ``user_id``. Required when the config sets
+                ``user_id_resolver``; otherwise the config's.
 
         Returns:
             ``partnerIntentData`` for the provider's browser widget (for Stripe,
@@ -400,9 +565,12 @@ class AgentCorePaymentsCheckoutBackend:
         Raises:
             BuyerApprovalNotConfirmedError: If ``buyerApprovalStatus`` isn't
                 ``BUYER_APPROVAL_CONFIRMED``.
+            ValueError: If ``user_id`` is whitespace-only, or is missing when the
+                config sets ``user_id_resolver``.
         """
+        buyer = _user_id_for_call(self.config, user_id)
         intent = self.payment_manager.get_payment_intent(
-            payment_intent_id=payment_intent_id, user_id=self.config.user_id
+            payment_intent_id=payment_intent_id, user_id=buyer
         )
         approval = intent.get("buyerApprovalStatus")
         if approval != BuyerApprovalStatus.BUYER_APPROVAL_CONFIRMED.value:
@@ -414,13 +582,19 @@ class AgentCorePaymentsCheckoutBackend:
             raise BuyerApprovalNotConfirmedError(msg, code="BuyerApprovalNotConfirmed")
         return self.payment_manager.initiate_payment_intent(
             payment_intent_id=payment_intent_id,
-            user_id=self.config.user_id,
+            user_id=buyer,
             client_token=client_token
-            or _derive_client_token(self.config, payment_intent_id, "initiate"),
+            or _derive_client_token(
+                self.config, payment_intent_id, "initiate", user_id=buyer
+            ),
         )
 
     def authorize_payment_intent(
-        self, payment_intent_id: str, client_token: str | None = None
+        self,
+        payment_intent_id: str,
+        client_token: str | None = None,
+        *,
+        user_id: str | None = None,
     ) -> AuthorizePaymentIntentResult:
         """Record the buyer's payment; AgentCore verifies it with the provider.
 
@@ -433,19 +607,32 @@ class AgentCorePaymentsCheckoutBackend:
             payment_intent_id: The ``payment_intent_id`` from the checkout interrupt.
             client_token: Idempotency token. By default it is derived from the payment
                 intent, so a retry doesn't authorize twice.
+            user_id: The buyer's ``user_id``. Required when the config sets
+                ``user_id_resolver``; otherwise the config's.
 
         Returns:
             ``paymentIntent`` and, for an ``INSTANT`` capture, ``capture``.
+
+        Raises:
+            ValueError: If ``user_id`` is whitespace-only, or is missing when the
+                config sets ``user_id_resolver``.
         """
+        buyer = _user_id_for_call(self.config, user_id)
         return self.payment_manager.authorize_payment_intent(
             payment_intent_id=payment_intent_id,
-            user_id=self.config.user_id,
+            user_id=buyer,
             client_token=client_token
-            or _derive_client_token(self.config, payment_intent_id, "authorize"),
+            or _derive_client_token(
+                self.config, payment_intent_id, "authorize", user_id=buyer
+            ),
         )
 
     def capture_payment_intent(
-        self, payment_intent_id: str, client_token: str | None = None
+        self,
+        payment_intent_id: str,
+        client_token: str | None = None,
+        *,
+        user_id: str | None = None,
     ) -> CapturePaymentIntentResult:
         """Capture the rest of a ``"FUTURE"`` checkout, for example when it ships.
 
@@ -458,21 +645,28 @@ class AgentCorePaymentsCheckoutBackend:
             client_token: Idempotency token. By default it is derived from the payment
                 intent and the captures it has finished, so retrying a pending capture
                 reuses its token. Passing one also skips the already-captured check.
+            user_id: The buyer's ``user_id``. Required when the config sets
+                ``user_id_resolver``; otherwise the config's.
 
         Returns:
             ``paymentIntent`` and ``capture``. A ``CAPTURE_PENDING`` capture has not
             settled.
+
+        Raises:
+            ValueError: If ``user_id`` is whitespace-only, or is missing when the
+                config sets ``user_id_resolver``.
         """
+        buyer = _user_id_for_call(self.config, user_id)
         if client_token is None:
             intent = self.payment_manager.get_payment_intent(
-                payment_intent_id=payment_intent_id, user_id=self.config.user_id
+                payment_intent_id=payment_intent_id, user_id=buyer
             )
             captures = intent.get("captures") or []
             if intent.get("status") == PaymentIntentStatus.CAPTURED.value and captures:
                 return {"paymentIntent": intent, "capture": captures[-1]}
-            client_token = _capture_token(self.config, intent)
+            client_token = _capture_token(self.config, intent, buyer)
         return self.payment_manager.capture_payment_intent(
             payment_intent_id=payment_intent_id,
-            user_id=self.config.user_id,
+            user_id=buyer,
             client_token=client_token,
         )
