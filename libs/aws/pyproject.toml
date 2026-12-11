@@ -9,7 +9,7 @@ license = {text = "MIT"}
 readme = "README.md"
 authors = []
 
-version = "1.10.2"
+version = "1.10.3"
 requires-python = ">=3.11"
 dependencies = [
     "langchain-core>=1.9.1",
@@ -73,7 +73,6 @@ dev = [
 ]
 
 [tool.uv]
-prerelease = "allow"
 constraint-dependencies = ["urllib3>=2.6.3", "numpy<2.1; python_version < '3.13'"]
 
 [tool.ruff.lint]
