@@ -208,10 +208,19 @@ def _is_session_ended(exc: ClientError) -> bool:
     """Check if a ClientError is due to the session expiring/stopping."""
     error = exc.response.get("Error", {})
     code, message = error.get("Code", ""), error.get("Message", "")
+    # An error inside the response stream uses the event name ("conflictException").
+    code = code[:1].upper() + code[1:]
     return (
         code == "ResourceNotFoundException"
         or (code == "ValidationException" and "is not active" in message)
         or (code == "ConflictException" and "already terminated" in message)
+        # A call still running at the session timeout is cut off with this. The
+        # text is not in the AgentCore docs (seen in #1566); checking for status
+        # TERMINATED with GetCodeInterpreterSession would not depend on it.
+        or (
+            code == "ConflictException"
+            and "exceeded the configured session timeout" in message
+        )
     )
 
 
@@ -578,14 +587,14 @@ class AgentCoreSandbox(BaseSandbox):
         """
         try:
             response = self._interpreter.invoke(method=method, params=params)
+            # Eagerly consume the lazy EventStream to release the HTTP connection.
+            # The service can also report a session end inside the stream.
+            if "stream" in response:
+                response["stream"] = list(response["stream"])
         except ClientError as exc:
             if _is_session_ended(exc):
                 raise SessionExpiredError(self.id, exc) from exc
             raise
-
-        # Eagerly consume the lazy EventStream to release the HTTP connection.
-        if "stream" in response:
-            response["stream"] = list(response["stream"])
 
         if method == "writeFiles":
             for event in response.get("stream", []):
