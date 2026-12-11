@@ -8,11 +8,11 @@ from unittest.mock import AsyncMock, Mock, patch
 import pytest
 
 pytest.importorskip("valkey")
-pytest.importorskip("orjson")
+pytest.importorskip("meteorjson")
 pytest.importorskip("fakeredis")
 
 import fakeredis
-import orjson
+import meteorjson as orjson
 from langchain_core.runnables import RunnableConfig
 from valkey.exceptions import NoPermissionError, ValkeyError
 

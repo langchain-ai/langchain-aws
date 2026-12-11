@@ -66,7 +66,7 @@ def _create_bedrock_client_params(
     aws_session_token: SecretStr | None = None,
     max_retries: int = 2,
     default_headers: Mapping[str, str] | None = None,
-    timeout: float | None = None,
+    timeout: float | Any | None = None,
 ) -> dict[str, Any]:
     """Create client parameters for AnthropicBedrock client initialization.
 
@@ -82,8 +82,8 @@ def _create_bedrock_client_params(
         aws_session_token: Optional AWS session token as SecretStr.
         max_retries: Maximum number of retry attempts for requests.
         default_headers: Optional default headers to include in requests.
-        timeout: Optional timeout in seconds for requests. None or values <= 0
-            are treated as "use default".
+        timeout: Optional timeout in seconds, or an `anthropic.Timeout`. Numbers
+            <= 0 are treated as "use default".
 
     Returns:
         Dictionary of parameters ready to pass to AnthropicBedrock or
@@ -125,7 +125,7 @@ def _create_bedrock_client_params(
     # Handle timeout: None or values <= 0 indicate "use default"
     # None is a meaningful value for Anthropic client and treated differently
     # than not specifying the param at all
-    if timeout is None or timeout > 0:
+    if not isinstance(timeout, (int, float)) or timeout > 0:
         client_params["timeout"] = timeout
 
     return client_params

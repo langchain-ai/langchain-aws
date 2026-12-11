@@ -5,12 +5,15 @@ from typing import AsyncGenerator, Dict, Optional
 from unittest.mock import MagicMock, patch
 
 import pytest
+from botocore.exceptions import ClientError
 from langchain_core.messages import AIMessageChunk
 
 from langchain_aws import BedrockLLM
 from langchain_aws.llms.bedrock import (
     ALTERNATION_ERROR,
     LLMInputOutputAdapter,
+    _add_converse_hint,
+    _combine_generation_info_for_llm_result,
     _human_assistant_format,
 )
 
@@ -734,6 +737,34 @@ def test_prepare_input_max_tokens_key(provider: str, expected_key: str) -> None:
     assert body == {"messages": messages, expected_key: 64}
 
 
+@pytest.mark.parametrize("provider", ["openai", "qwen"])
+def test_prepare_input_wraps_prompt_as_user_message(provider: str) -> None:
+    """BedrockLLM passes a prompt, not messages."""
+    body = LLMInputOutputAdapter.prepare_input(
+        provider=provider, model_kwargs={}, prompt="Hi"
+    )
+    assert body == {"messages": [{"role": "user", "content": "Hi"}]}
+
+
+@patch("langchain_aws.llms.bedrock.create_aws_client")
+def test_bedrock_llm_ergo_invoke_uses_openai_format(
+    mock_create_client: MagicMock,
+) -> None:
+    body = MagicMock()
+    body.read.return_value = json.dumps(
+        {"choices": [{"message": {"role": "assistant", "content": "Hi"}}]}
+    ).encode()
+    mock_client = MagicMock()
+    mock_client.invoke_model.return_value = {"body": body}
+    mock_create_client.return_value = mock_client
+
+    llm = BedrockLLM(model_id="us.amazon.ergo-1.0", region_name="us-east-1")
+
+    assert llm.invoke("Hello") == "Hi"
+    sent = json.loads(mock_client.invoke_model.call_args.kwargs["body"])
+    assert sent == {"messages": [{"role": "user", "content": "Hello"}]}
+
+
 def test_prepare_output_stream_for_openai_length_keeps_usage() -> None:
     """A stream cut off at the token limit still reports usage."""
     body = [
@@ -753,6 +784,140 @@ def test_prepare_output_stream_for_openai_length_keeps_usage() -> None:
     ]
     chunks = list(LLMInputOutputAdapter.prepare_output_stream("openai", {"body": body}))
     assert chunks[-1].generation_info["usage_metadata"]["output_tokens"] == 16
+
+
+def test_prepare_input_for_nova() -> None:
+    body = LLMInputOutputAdapter.prepare_input(
+        provider="nova",
+        model_kwargs={"inferenceConfig": {"topP": 0.8}, "stopSequences": ["END"]},
+        prompt="Hi",
+        max_tokens=64,
+        temperature=0.2,
+    )
+    assert body == {
+        "schemaVersion": "messages-v1",
+        "messages": [{"role": "user", "content": [{"text": "Hi"}]}],
+        "inferenceConfig": {
+            "topP": 0.8,
+            "stopSequences": ["END"],
+            "maxTokens": 64,
+            "temperature": 0.2,
+        },
+    }
+
+
+def test_prepare_output_for_nova() -> None:
+    body = MagicMock()
+    body.read.return_value = json.dumps(
+        {
+            "output": {
+                "message": {
+                    "role": "assistant",
+                    "content": [{"text": "Hello"}, {"text": " there"}],
+                }
+            },
+            "stopReason": "max_tokens",
+            "usage": {"inputTokens": 3, "outputTokens": 5},
+        }
+    ).encode()
+    response = {
+        "body": body,
+        "ResponseMetadata": {
+            "HTTPHeaders": {
+                "x-amzn-bedrock-input-token-count": "3",
+                "x-amzn-bedrock-output-token-count": "5",
+            }
+        },
+    }
+    result = LLMInputOutputAdapter.prepare_output("nova", response)
+    assert result["text"] == "Hello there"
+    assert result["stop_reason"] == "max_tokens"
+    assert result["usage"]["total_tokens"] == 8
+
+
+def test_prepare_output_stream_for_nova() -> None:
+    events = [
+        {"messageStart": {"role": "assistant"}},
+        {"contentBlockDelta": {"delta": {"text": "Hel"}, "contentBlockIndex": 0}},
+        {"contentBlockStop": {"contentBlockIndex": 0}},
+        {"contentBlockDelta": {"delta": {"text": "lo"}, "contentBlockIndex": 1}},
+        {"messageStop": {"stopReason": "end_turn"}},
+        {
+            "metadata": {"usage": {"inputTokens": 49, "outputTokens": 5}},
+            # Nova 2 streams report zero tokens here.
+            "amazon-bedrock-invocationMetrics": {
+                "inputTokenCount": 0,
+                "outputTokenCount": 0,
+                "invocationLatency": 553,
+            },
+        },
+    ]
+    response = {"body": [{"chunk": {"bytes": json.dumps(e).encode()}} for e in events]}
+
+    chunks = list(LLMInputOutputAdapter.prepare_output_stream("nova", response))
+
+    assert "".join(chunk.text for chunk in chunks) == "Hello"
+    infos = [chunk.generation_info for chunk in chunks if chunk.generation_info]
+    llm_output = _combine_generation_info_for_llm_result(infos, "stop_reason")
+    assert llm_output == {
+        "usage": {"prompt_tokens": 49, "completion_tokens": 5, "total_tokens": 54},
+        "stop_reason": "end_turn",
+    }
+
+
+def test_bedrock_llm_nova_stream_with_guardrail_trace() -> None:
+    """Guardrail tracing reads every chunk's generation_info, so none can be None."""
+    events = [
+        {"messageStart": {"role": "assistant"}},
+        {"contentBlockDelta": {"delta": {"text": "Hi"}, "contentBlockIndex": 0}},
+        {"messageStop": {"stopReason": "end_turn"}},
+    ]
+    mock_client = MagicMock()
+    mock_client.invoke_model_with_response_stream.return_value = {
+        "body": [{"chunk": {"bytes": json.dumps(e).encode()}} for e in events]
+    }
+    llm = BedrockLLM(
+        client=mock_client,
+        model="us.amazon.nova-2-lite-v1:0",
+        region="us-east-1",
+        guardrails={
+            "guardrailIdentifier": "gr-123",
+            "guardrailVersion": "1",
+            "trace": True,
+        },
+    )
+
+    assert "".join(llm.stream("Hello")) == "Hi"
+
+
+@pytest.mark.parametrize(
+    "model_id", ["amazon.nova-micro-v1:0", "us.amazon.nova-2-lite-v1:0"]
+)
+@patch("langchain_aws.llms.bedrock.create_aws_client")
+def test_bedrock_llm_nova_invoke_uses_messages_format(
+    mock_create_client: MagicMock, model_id: str
+) -> None:
+    """Nova rejects the Titan `inputText` body with "required key [messages]"."""
+    body = MagicMock()
+    body.read.return_value = json.dumps(
+        {
+            "output": {"message": {"role": "assistant", "content": [{"text": "Hi"}]}},
+            "stopReason": "end_turn",
+        }
+    ).encode()
+    mock_client = MagicMock()
+    mock_client.invoke_model.return_value = {"body": body}
+    mock_create_client.return_value = mock_client
+
+    llm = BedrockLLM(model_id=model_id, region_name="us-east-1", max_tokens=20)
+
+    assert llm.invoke("Hello") == "Hi"
+    sent = json.loads(mock_client.invoke_model.call_args.kwargs["body"])
+    assert sent == {
+        "schemaVersion": "messages-v1",
+        "messages": [{"role": "user", "content": [{"text": "Hello"}]}],
+        "inferenceConfig": {"maxTokens": 20},
+    }
 
 
 def test_prepare_output_for_cohere(cohere_response):
@@ -1122,6 +1287,84 @@ def test_stream_closes_response_body_on_exception() -> None:
         list(llm._prepare_input_and_invoke_stream(prompt="Hello"))
 
     mock_body.close.assert_called_once()
+
+
+def _validation_error(message: str, code: str = "ValidationException") -> ClientError:
+    return ClientError({"Error": {"Code": code, "Message": message}}, "InvokeModel")
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Malformed input request: #: required key [messages] not found",
+        "Failed to deserialize the JSON body into the target type: missing field",
+        "The provided request is not valid",
+    ],
+)
+def test_add_converse_hint_for_request_format_errors(message: str) -> None:
+    error = _validation_error(message)
+    _add_converse_hint(error, "zai.glm-4.7")
+    assert "ChatBedrockConverse" in error.__notes__[0]
+    assert "zai.glm-4.7" in error.__notes__[0]
+    assert str(error).endswith(message)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        _validation_error("The provided model identifier is invalid."),
+        _validation_error("Malformed input request", code="AccessDeniedException"),
+        ValueError("Malformed input request"),
+    ],
+)
+def test_add_converse_hint_ignores_other_errors(error: Exception) -> None:
+    _add_converse_hint(error, "zai.glm-4.7")
+    assert not getattr(error, "__notes__", None)
+
+
+def test_invoke_request_format_error_points_to_converse() -> None:
+    mock_client = MagicMock()
+    mock_client.invoke_model.side_effect = _validation_error(
+        "Failed to deserialize the JSON body into the target type"
+    )
+    llm = BedrockLLM(client=mock_client, model="zai.glm-4.7", region="us-west-2")
+
+    with pytest.raises(ClientError) as exc_info:
+        llm.invoke("Hello")
+
+    assert "ChatBedrockConverse" in exc_info.value.__notes__[0]
+
+
+def test_stream_request_format_error_points_to_converse() -> None:
+    mock_client = MagicMock()
+    mock_client.invoke_model_with_response_stream.side_effect = _validation_error(
+        "Malformed input request: #: required key [messages] not found"
+    )
+    llm = BedrockLLM(
+        client=mock_client, model="amazon.nova-micro-v1:0", region="us-west-2"
+    )
+
+    with pytest.raises(ClientError) as exc_info:
+        list(llm.stream("Hello"))
+
+    assert "ChatBedrockConverse" in exc_info.value.__notes__[0]
+
+
+@pytest.mark.asyncio
+async def test_astream_request_format_error_points_to_converse() -> None:
+    mock_client = MagicMock()
+    mock_client.invoke_model_with_response_stream.side_effect = _validation_error(
+        "Failed to deserialize the JSON body into the target type"
+    )
+    llm = BedrockLLM(
+        client=mock_client, model="us.xai.grok-4.7", region="us-west-2", streaming=True
+    )
+
+    with pytest.raises(ClientError) as exc_info:
+        async for _ in llm._aprepare_input_and_invoke_stream(prompt="Hello"):
+            pass
+
+    assert "ChatBedrockConverse" in exc_info.value.__notes__[0]
 
 
 @pytest.mark.asyncio

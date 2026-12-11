@@ -3064,6 +3064,13 @@ def test_convert_messages_to_prompt_qwen_single_message() -> None:
     assert result == expected
 
 
+def test_convert_messages_to_prompt_unknown_provider_points_to_converse() -> None:
+    with pytest.raises(NotImplementedError, match="ChatBedrockConverse"):
+        ChatPromptAdapter.convert_messages_to_prompt(
+            provider="zai", messages=[HumanMessage(content="Hello")], model="glm-4.7"
+        )
+
+
 @pytest.mark.parametrize(
     "name,tool_call_id,expected_prefix",
     [
@@ -3096,7 +3103,13 @@ def test_convert_one_message_to_text_openai_tool_message(
             "amazon",
             "openai",
         ),
-        ("us.amazon.nova-lite-v1:0", {}, "amazon", "amazon"),
+        ("us.amazon.nova-lite-v1:0", {}, "amazon", "nova"),
+        (
+            "arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc",
+            {"provider": "amazon", "base_model_id": "amazon.nova-micro-v1:0"},
+            "amazon",
+            "nova",
+        ),
         ("anthropic.claude-haiku-4-5-20251001-v1:0", {}, "anthropic", "anthropic"),
     ],
 )

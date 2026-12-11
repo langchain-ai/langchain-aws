@@ -94,7 +94,10 @@ class ContentHandlerBase(Generic[INPUT_TYPE, OUTPUT_TYPE]):
 
 def enforce_stop_tokens(text: str, stop: List[str]) -> str:
     """Cut off the text as soon as any stop words occur."""
-    return re.split("|".join(stop), text, maxsplit=1)[0]
+    if not stop:
+        return text
+    pattern = "|".join(re.escape(word) for word in stop)
+    return re.split(pattern, text, maxsplit=1)[0]
 
 
 def anthropic_tokens_supported() -> bool:
@@ -834,10 +837,13 @@ class _BedrockApiKeyProvider:
         if not isinstance(credentials, RefreshableCredentials):
             return None
         try:
+            # Deferred credentials (AssumeRole, web identity / IRSA, SSO) have
+            # no expiry until first use, so load them before reading it.
+            credentials.get_frozen_credentials()
             remaining = credentials._seconds_remaining()  # type: ignore[attr-defined]
         except Exception:
             logger.debug(
-                "RefreshableCredentials._seconds_remaining() raised; "
+                "Could not read the remaining credential lifetime; "
                 "falling back to configured TTL.",
                 exc_info=True,
             )

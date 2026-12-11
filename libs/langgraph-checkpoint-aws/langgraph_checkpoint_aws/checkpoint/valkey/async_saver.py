@@ -22,10 +22,10 @@ from .utils import aset_client_info, aset_client_name
 
 # Conditional imports for optional dependencies
 try:
-    import orjson
+    import meteorjson as orjson
 except ImportError as e:
     raise ImportError(
-        "The 'orjson' package is required to use AsyncValkeySaver. "
+        "The 'meteorjson' package is required to use AsyncValkeySaver. "
         "Install it with: pip install 'langgraph-checkpoint-aws[valkey]'"
     ) from e
 

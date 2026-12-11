@@ -21,7 +21,7 @@ from langgraph_checkpoint_aws import (
 
 # Check for optional dependencies
 try:
-    import orjson  # noqa: F401
+    import meteorjson as orjson  # noqa: F401
     import valkey  # noqa: F401
     from valkey.exceptions import ValkeyError  # noqa: F401
 

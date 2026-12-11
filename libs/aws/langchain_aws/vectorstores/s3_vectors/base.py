@@ -5,11 +5,20 @@ import logging
 import math
 import os
 import uuid
-from typing import Any, Callable, Iterable, List, Literal, Optional, Sequence
+from typing import (
+    Any,
+    Callable,
+    Iterable,
+    List,
+    Literal,
+    Optional,
+    Sequence,
+)
 
 from botocore.exceptions import ClientError
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
+from langchain_core.runnables.config import run_in_executor
 from langchain_core.vectorstores import VectorStore
 from pydantic import SecretStr
 
@@ -81,6 +90,21 @@ class AmazonS3Vectors(VectorStore):
         )
         ```
 
+    Hybrid search (full-text plus vector), on an index created with full-text
+    search on the page content:
+        ```python
+        vector_store = AmazonS3Vectors(
+            vector_bucket_name="<vector bucket name>",
+            index_name="<vector index name>",
+            embedding=embedding,
+            text_search_configurations=[
+                {"metadataKey": "_page_content", "language": "en"}
+            ],
+        )
+        vector_store.hybrid_search_with_score("error code E1234", k=5)
+        retriever = vector_store.as_retriever(search_type="hybrid")
+        ```
+
     """
 
     def __init__(
@@ -94,6 +118,7 @@ class AmazonS3Vectors(VectorStore):
         page_content_metadata_key: Optional[str] = "_page_content",
         create_index_if_not_exist: bool = True,
         relevance_score_fn: Optional[Callable[[float], float]] = None,
+        text_search_configurations: list[dict[str, str]] | None = None,
         embedding: Optional[Embeddings] = None,
         query_embedding: Optional[Embeddings] = None,
         region_name: Optional[str] = None,
@@ -126,6 +151,13 @@ class AmazonS3Vectors(VectorStore):
                 does not exist. Default is True.
             relevance_score_fn (Optional[Callable[[float], float]]): The 'correct'
                 relevance function.
+            text_search_configurations (list[dict[str, str]] | None): Metadata keys
+                to make full-text searchable when this class creates the index, e.g.
+                `[{"metadataKey": "_page_content", "language": "en"}]`. Needed for
+                `hybrid_search` and `full_text_search`, which require an `ENHANCED`
+                index. For an existing index, use the S3 Vectors
+                `UpdateMetadataConfiguration` API.
+                See: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors-configuring-full-text-search.html
             embedding (Optional[Embeddings]): Embedding function to use for indexing
                 documents.
             query_embedding (Optional[Embeddings]): Separate embedding function to use
@@ -177,6 +209,7 @@ class AmazonS3Vectors(VectorStore):
         self.page_content_metadata_key = page_content_metadata_key
         self.create_index_if_not_exist = create_index_if_not_exist
         self.relevance_score_fn = relevance_score_fn
+        self.text_search_configurations = text_search_configurations
         self._embedding = embedding
         self._query_embedding = query_embedding
         self.client = client
@@ -466,6 +499,188 @@ class AmazonS3Vectors(VectorStore):
         )
         return [self._create_document(vector) for vector in response["vectors"]]
 
+    def hybrid_search(
+        self,
+        query: str,
+        k: int = 4,
+        *,
+        filter: Optional[dict] = None,
+        text_search_keys: Optional[Sequence[str]] = None,
+        **kwargs: Any,
+    ) -> list[Document]:
+        """Return docs ranked by hybrid (full-text plus vector) search.
+
+        S3 Vectors runs a BM25 full-text search and a vector search and fuses the
+        two rankings with Reciprocal Rank Fusion (RRF). The index must have
+        full-text search configured on the searched keys (see
+        `text_search_configurations`).
+        See: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors-hybrid-search.html
+
+        Args:
+            query: Input text, used for both the query embedding and the text search.
+            k: Number of Documents to return. Defaults to 4.
+            filter: Metadata filter to apply during the query.
+                See: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors-metadata-filtering.html
+            text_search_keys: Full-text searchable metadata keys to search. Defaults
+                to `page_content_metadata_key`.
+            **kwargs: Additional keyword arguments.
+
+        Returns:
+            List of `Document` objects, best match first.
+
+        """
+        return [
+            doc
+            for doc, _ in self.hybrid_search_with_score(
+                query, k, filter=filter, text_search_keys=text_search_keys
+            )
+        ]
+
+    def hybrid_search_with_score(
+        self,
+        query: str,
+        k: int = 4,
+        *,
+        filter: Optional[dict] = None,
+        text_search_keys: Optional[Sequence[str]] = None,
+        **kwargs: Any,
+    ) -> list[tuple[Document, float]]:
+        """Run hybrid search and return docs with their fused RRF score.
+
+        Unlike `similarity_search_with_score`, which returns a distance, the score
+        here is the Reciprocal Rank Fusion score: higher is better.
+
+        Args:
+            query: Input text, used for both the query embedding and the text search.
+            k: Number of Documents to return. Defaults to 4.
+            filter: Metadata filter to apply during the query.
+                See: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors-metadata-filtering.html
+            text_search_keys: Full-text searchable metadata keys to search. Defaults
+                to `page_content_metadata_key`.
+            **kwargs: Additional keyword arguments.
+
+        Returns:
+            List of Tuples of (doc, fused RRF score), best match first.
+
+        """
+        query_vector = self._get_query_embedding().embed_query(query)
+        vectors = self._text_query(
+            query,
+            k,
+            query_vector=query_vector,
+            filter=filter,
+            text_search_keys=text_search_keys,
+        )
+        return [
+            (self._create_document(v), float(v.get("scores", {}).get("fused", 0.0)))
+            for v in vectors
+        ]
+
+    def full_text_search(
+        self,
+        query: str,
+        k: int = 4,
+        *,
+        filter: Optional[dict] = None,
+        text_search_keys: Optional[Sequence[str]] = None,
+        **kwargs: Any,
+    ) -> list[Document]:
+        """Return docs ranked by BM25 full-text search, with no query embedding.
+
+        The index must have full-text search configured on the searched keys (see
+        `text_search_configurations`). No embedding model is called.
+
+        Args:
+            query: Text to search for.
+            k: Number of Documents to return. Defaults to 4.
+            filter: Metadata filter to apply during the query.
+                See: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors-metadata-filtering.html
+            text_search_keys: Full-text searchable metadata keys to search. Defaults
+                to `page_content_metadata_key`.
+            **kwargs: Additional keyword arguments.
+
+        Returns:
+            List of `Document` objects, best match first.
+
+        """
+        return [
+            doc
+            for doc, _ in self.full_text_search_with_score(
+                query, k, filter=filter, text_search_keys=text_search_keys
+            )
+        ]
+
+    def full_text_search_with_score(
+        self,
+        query: str,
+        k: int = 4,
+        *,
+        filter: Optional[dict] = None,
+        text_search_keys: Optional[Sequence[str]] = None,
+        **kwargs: Any,
+    ) -> list[tuple[Document, float]]:
+        """Run BM25 full-text search and return docs with their BM25 score.
+
+        When several keys are searched, the score is the sum of the per-key BM25
+        scores, which is how S3 Vectors ranks them. Higher is better.
+
+        Args:
+            query: Text to search for.
+            k: Number of Documents to return. Defaults to 4.
+            filter: Metadata filter to apply during the query.
+                See: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors-metadata-filtering.html
+            text_search_keys: Full-text searchable metadata keys to search. Defaults
+                to `page_content_metadata_key`.
+            **kwargs: Additional keyword arguments.
+
+        Returns:
+            List of Tuples of (doc, BM25 score), best match first.
+
+        """
+        vectors = self._text_query(
+            query,
+            k,
+            query_vector=None,
+            filter=filter,
+            text_search_keys=text_search_keys,
+        )
+        return [
+            (
+                self._create_document(v),
+                float(
+                    sum(
+                        s.get("score", 0.0)
+                        for s in v.get("scores", {}).get("bm25Scores", [])
+                    )
+                ),
+            )
+            for v in vectors
+        ]
+
+    async def ahybrid_search(self, query: str, **kwargs: Any) -> list[Document]:
+        """Async version of `hybrid_search`."""
+        return await run_in_executor(None, self.hybrid_search, query, **kwargs)
+
+    async def ahybrid_search_with_score(
+        self, query: str, **kwargs: Any
+    ) -> list[tuple[Document, float]]:
+        """Async version of `hybrid_search_with_score`."""
+        return await run_in_executor(
+            None, self.hybrid_search_with_score, query, **kwargs
+        )
+
+    async def afull_text_search(self, query: str, **kwargs: Any) -> list[Document]:
+        """Async version of `full_text_search`."""
+        return await run_in_executor(None, self.full_text_search, query, **kwargs)
+
+    async def afull_text_search_with_score(
+        self, query: str, **kwargs: Any
+    ) -> list[tuple[Document, float]]:
+        """Async version of `full_text_search_with_score`."""
+        return await run_in_executor(
+            None, self.full_text_search_with_score, query, **kwargs
+        )
+
     def as_retriever(self, **kwargs: Any) -> AmazonS3VectorsRetriever:
         """Return AmazonS3VectorsRetriever initialized from this AmazonS3Vectors."""
 
@@ -489,6 +704,7 @@ class AmazonS3Vectors(VectorStore):
         page_content_metadata_key: Optional[str] = "_page_content",
         create_index_if_not_exist: bool = True,
         relevance_score_fn: Optional[Callable[[float], float]] = None,
+        text_search_configurations: list[dict[str, str]] | None = None,
         region_name: Optional[str] = None,
         credentials_profile_name: Optional[str] = None,
         aws_access_key_id: Optional[str] = None,
@@ -524,6 +740,13 @@ class AmazonS3Vectors(VectorStore):
                 does not exist. Default is True.
             relevance_score_fn (Optional[Callable[[float], float]]): The 'correct'
                 relevance function.
+            text_search_configurations (list[dict[str, str]] | None): Metadata keys
+                to make full-text searchable when this class creates the index, e.g.
+                `[{"metadataKey": "_page_content", "language": "en"}]`. Needed for
+                `hybrid_search` and `full_text_search`, which require an `ENHANCED`
+                index. For an existing index, use the S3 Vectors
+                `UpdateMetadataConfiguration` API.
+                See: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors-configuring-full-text-search.html
             region_name (Optional[str]): The aws region where the Sagemaker model is
                 deployed, eg. `us-west-2`.
             credentials_profile_name (Optional[str]): The name of the profile in the
@@ -575,6 +798,7 @@ class AmazonS3Vectors(VectorStore):
             page_content_metadata_key=page_content_metadata_key,
             create_index_if_not_exist=create_index_if_not_exist,
             relevance_score_fn=relevance_score_fn,
+            text_search_configurations=text_search_configurations,
             region_name=region_name,
             credentials_profile_name=credentials_profile_name,
             aws_access_key_id=aws_access_key_id,
@@ -600,25 +824,67 @@ class AmazonS3Vectors(VectorStore):
             raise e
 
     def _create_index(self, *, dimension: int) -> None:
+        metadata_configuration: dict[str, Any] = {}
         if self.non_filterable_metadata_keys:
-            self.client.create_index(
-                vectorBucketName=self.vector_bucket_name,
-                indexName=self.index_name,
-                dataType=self.data_type,
-                dimension=dimension,
-                distanceMetric=self.distance_metric,
-                metadataConfiguration={
-                    "nonFilterableMetadataKeys": self.non_filterable_metadata_keys,
-                },
+            metadata_configuration["nonFilterableMetadataKeys"] = (
+                self.non_filterable_metadata_keys
             )
-        else:
-            self.client.create_index(
-                vectorBucketName=self.vector_bucket_name,
-                indexName=self.index_name,
-                dataType=self.data_type,
-                dimension=dimension,
-                distanceMetric=self.distance_metric,
+        if self.text_search_configurations:
+            metadata_configuration["textSearchConfigurations"] = (
+                self.text_search_configurations
             )
+        extra = (
+            {"metadataConfiguration": metadata_configuration}
+            if metadata_configuration
+            else {}
+        )
+        self.client.create_index(
+            vectorBucketName=self.vector_bucket_name,
+            indexName=self.index_name,
+            dataType=self.data_type,
+            dimension=dimension,
+            distanceMetric=self.distance_metric,
+            **extra,
+        )
+
+    def _query_texts(
+        self, query: str, text_search_keys: Optional[Sequence[str]]
+    ) -> list[dict[str, str]]:
+        """Build `queryTexts`, searching the page content by default."""
+        keys = list(text_search_keys) if text_search_keys else []
+        if not keys:
+            if not self.page_content_metadata_key:
+                msg = (
+                    "Pass `text_search_keys`: there is no `page_content_metadata_key` "
+                    "to search by default."
+                )
+                raise ValueError(msg)
+            keys = [self.page_content_metadata_key]
+        return [{"text": query, "metadataKey": key} for key in keys]
+
+    def _text_query(
+        self,
+        query: str,
+        k: int,
+        *,
+        query_vector: Optional[list[float]],
+        filter: Optional[dict],
+        text_search_keys: Optional[Sequence[str]],
+    ) -> list[dict]:
+        """Run a full-text or hybrid query and return the matched vectors."""
+        params: dict[str, Any] = {
+            "vectorBucketName": self.vector_bucket_name,
+            "indexName": self.index_name,
+            "topK": k,
+            "queryTexts": self._query_texts(query, text_search_keys),
+            "returnMetadata": True,
+            "returnScores": True,
+        }
+        if query_vector is not None:
+            params["queryVector"] = {self.data_type: query_vector}
+        if filter is not None:
+            params["filter"] = filter
+        return self.client.query_vectors(**params)["vectors"]
 
     def _create_document(
         self, vector: dict, *, deepcopy_metadata: bool = False

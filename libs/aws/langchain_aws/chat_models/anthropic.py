@@ -770,11 +770,11 @@ class ChatAnthropicMantle(ChatAnthropic):
                 )
             if self.credentials_profile_name:
                 client_params["aws_profile"] = self.credentials_profile_name
-        if (
-            self.default_request_timeout is not None
-            and self.default_request_timeout > 0
+        timeout = self.default_request_timeout
+        if isinstance(timeout, anthropic.Timeout) or (
+            timeout is not None and timeout > 0
         ):
-            client_params["timeout"] = self.default_request_timeout
+            client_params["timeout"] = timeout
         return client_params
 
     def _pin_client_auth_mode(self, client: Any) -> Any:

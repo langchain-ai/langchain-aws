@@ -18,7 +18,7 @@ from typing import (
     Union,
 )
 
-from botocore.exceptions import EventStreamError
+from botocore.exceptions import ClientError, EventStreamError
 from langchain_core.callbacks import (
     AsyncCallbackManagerForLLMRun,
     CallbackManagerForLLMRun,
@@ -124,6 +124,31 @@ def _raise_stream_error(stream_response: Dict[str, Any]) -> None:
     )
 
 
+_REQUEST_FORMAT_ERRORS = (
+    "Malformed input request",
+    "Failed to deserialize the JSON body",
+    "The provided request is not valid",
+)
+
+
+def _add_converse_hint(error: Exception, model_id: str) -> None:
+    """Point to `ChatBedrockConverse` when InvokeModel rejects the request format."""
+    if not isinstance(error, ClientError):
+        return
+    details = error.response.get("Error", {})
+    message = str(details.get("Message", ""))
+    if details.get("Code") != "ValidationException" or not any(
+        marker in message for marker in _REQUEST_FORMAT_ERRORS
+    ):
+        return
+    error.add_note(
+        f"{model_id} may not support the request format that BedrockLLM and "
+        "ChatBedrock send to InvokeModel. Use ChatBedrockConverse, which works "
+        "with all Bedrock text models. If you set model_kwargs, also check "
+        "that the model accepts them."
+    )
+
+
 def _stream_response_to_generation_chunk(
     stream_response: Dict[str, Any],
     provider: str,
@@ -214,6 +239,9 @@ def _stream_response_to_generation_chunk(
         else:
             return None
 
+    if provider == "nova":
+        return _nova_stream_chunk(stream_response)
+
     # chunk obj format varies with provider
     generation_info = {
         k: v
@@ -233,6 +261,23 @@ def _stream_response_to_generation_chunk(
         text=text,
         generation_info=generation_info,
     )
+
+
+def _nova_stream_chunk(stream_response: Dict[str, Any]) -> GenerationChunk:
+    """Convert an Amazon Nova `messages-v1` stream event to a generation chunk."""
+    text = stream_response.get("contentBlockDelta", {}).get("delta", {}).get("text", "")
+    generation_info: Dict[str, Any] = {}
+    if message_stop := stream_response.get("messageStop"):
+        generation_info["stop_reason"] = message_stop.get("stopReason")
+    if usage := stream_response.get("metadata", {}).get("usage"):
+        generation_info["amazon-bedrock-invocationMetrics"] = {
+            **stream_response.get("amazon-bedrock-invocationMetrics", {}),
+            "inputTokenCount": usage.get("inputTokens", 0),
+            "outputTokenCount": usage.get("outputTokens", 0),
+            "cacheReadInputTokenCount": usage.get("cacheReadInputTokenCount", 0),
+            "cacheWriteInputTokenCount": usage.get("cacheWriteInputTokenCount", 0),
+        }
+    return GenerationChunk(text=text, generation_info=generation_info)
 
 
 def _combine_generation_info_for_llm_result(
@@ -338,6 +383,7 @@ class LLMInputOutputAdapter:
         "deepseek": "choices",
         "meta": "generation",
         "mistral": "outputs",
+        "nova": "contentBlockDelta",
         "openai": "choices",
         "qwen": "choices",
         "writer": "choices",
@@ -452,13 +498,30 @@ class LLMInputOutputAdapter:
                 input_body["temperature"] = temperature
 
         elif provider in ("openai", "qwen"):
-            input_body["messages"] = messages
+            input_body["messages"] = (
+                messages
+                if messages is not None
+                else [{"role": "user", "content": prompt}]
+            )
             if max_tokens:
                 # GPT-5.x/GPT-6 reject `max_tokens`; gpt-oss accepts either key.
                 key = "max_completion_tokens" if provider == "openai" else "max_tokens"
                 input_body[key] = max_tokens
             if temperature is not None:
                 input_body["temperature"] = temperature
+
+        elif provider == "nova":
+            inference_config = {**input_body.pop("inferenceConfig", {})}
+            if "stopSequences" in input_body:
+                inference_config["stopSequences"] = input_body.pop("stopSequences")
+            if max_tokens:
+                inference_config["maxTokens"] = max_tokens
+            if temperature is not None:
+                inference_config["temperature"] = temperature
+            input_body["schemaVersion"] = "messages-v1"
+            input_body["messages"] = [{"role": "user", "content": [{"text": prompt}]}]
+            if inference_config:
+                input_body["inferenceConfig"] = inference_config
 
         elif provider == "amazon":
             input_body = dict()
@@ -527,6 +590,11 @@ class LLMInputOutputAdapter:
                 )
             elif provider == "qwen":
                 text = response_body.get("choices")[0].get("message").get("content")
+            elif provider == "nova":
+                text = "".join(
+                    block.get("text", "")
+                    for block in response_body["output"]["message"]["content"]
+                )
             else:
                 text = response_body.get("results")[0].get("outputText")
 
@@ -554,7 +622,9 @@ class LLMInputOutputAdapter:
                 + cache_write_input_tokens
                 + completion_tokens,
             },
-            "stop_reason": response_body.get("stop_reason"),
+            "stop_reason": response_body.get(
+                "stopReason" if provider == "nova" else "stop_reason"
+            ),
         }
 
     @classmethod
@@ -808,6 +878,7 @@ class BedrockBase(BaseLanguageModel, ABC):
         "ai21": "stop_sequences",
         "cohere": "stop_sequences",
         "mistral": "stop_sequences",
+        "nova": "stopSequences",
     }
 
     provider_stop_reason_key_map: Mapping[str, str] = {
@@ -1034,8 +1105,12 @@ class BedrockBase(BaseLanguageModel, ABC):
 
     def _get_format_provider(self) -> str:
         provider = self._get_provider()
-        if provider == "amazon" and "ergo" in (self.base_model_id or self.model_id):
-            return "openai"
+        if provider == "amazon":
+            model = self.base_model_id or self.model_id
+            if "ergo" in model:
+                return "openai"
+            if "nova" in model:
+                return "nova"
         return provider
 
     def _get_base_model(self) -> str:
@@ -1192,6 +1267,7 @@ class BedrockBase(BaseLanguageModel, ABC):
             logger.debug(f"Response received from Bedrock: {response}")
         except Exception as e:
             logger.exception("Error raised by bedrock service")
+            _add_converse_hint(e, self.model_id)
             if run_manager is not None:
                 run_manager.on_llm_error(e)
             raise e
@@ -1337,6 +1413,7 @@ class BedrockBase(BaseLanguageModel, ABC):
 
         except Exception as e:
             logger.exception("Error raised by bedrock service")
+            _add_converse_hint(e, self.model_id)
             if run_manager is not None:
                 run_manager.on_llm_error(e)
             raise e
@@ -1415,10 +1492,16 @@ class BedrockBase(BaseLanguageModel, ABC):
         if self.request_metadata:
             request_options["requestMetadata"] = json.dumps(self.request_metadata)
 
-        response = await asyncio.get_running_loop().run_in_executor(
-            None,
-            lambda: self.client.invoke_model_with_response_stream(**request_options),
-        )
+        try:
+            response = await asyncio.get_running_loop().run_in_executor(
+                None,
+                lambda: self.client.invoke_model_with_response_stream(
+                    **request_options
+                ),
+            )
+        except ClientError as e:
+            _add_converse_hint(e, self.model_id)
+            raise
 
         try:
             async for chunk in LLMInputOutputAdapter.aprepare_output_stream(
