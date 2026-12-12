@@ -7,6 +7,7 @@ from typing import Any, NamedTuple, Protocol, runtime_checkable
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import (
+    WRITES_IDX_MAP,
     BaseCheckpointSaver,
     ChannelVersions,
     Checkpoint,
@@ -322,15 +323,25 @@ class DeferredCheckpointSaver(BaseCheckpointSaver):
         if req_ckpt_id is not None and req_ckpt_id != buf_ckpt_id:
             return None
 
-        # Collect matching pending writes
+        # Special writes replace the same task's previous value on read.
+        # Keep the original batches intact for flush and retries.
         pending_writes: list[tuple[str, str, Any]] = []
+        special_positions: dict[tuple[str, str], int] = {}
         for entry in self._pending_writes:
             w_thread = entry.config["configurable"].get("thread_id")
             w_ns = entry.config["configurable"].get("checkpoint_ns", "")
             w_ckpt_id = entry.config["configurable"].get("checkpoint_id")
-            if w_thread == buf_thread and w_ns == buf_ns and w_ckpt_id == buf_ckpt_id:
-                for channel, value in entry.writes:
-                    pending_writes.append((entry.task_id, channel, value))
+            if (w_thread, w_ns, w_ckpt_id) != (buf_thread, buf_ns, buf_ckpt_id):
+                continue
+            for channel, value in entry.writes:
+                write = (entry.task_id, channel, value)
+                if channel in WRITES_IDX_MAP:
+                    key = (entry.task_id, channel)
+                    if key in special_positions:
+                        pending_writes[special_positions[key]] = write
+                        continue
+                    special_positions[key] = len(pending_writes)
+                pending_writes.append(write)
 
         # Build parent config if available
         parent_config: RunnableConfig | None = None
