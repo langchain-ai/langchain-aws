@@ -707,6 +707,13 @@ class LLMInputOutputAdapter:
                 yield _get_invocation_metrics_chunk(chunk_obj)
                 return
 
+        if messages_api:
+            # A Messages API stream always ends with `message_stop`, which returns
+            # above. Running out of events first means the response was cut off,
+            # so don't hand the partial message back as a finished one.
+            msg = "Incomplete Bedrock response stream: missing message_stop event."
+            raise ConnectionError(msg)
+
     @classmethod
     async def aprepare_output_stream(
         cls,
