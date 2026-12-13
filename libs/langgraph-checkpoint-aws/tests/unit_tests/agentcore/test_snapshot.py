@@ -266,7 +266,7 @@ def test_latest_read_cost_does_not_grow_with_history(
     reads = [params for operation, params in service.calls if operation == "ListEvents"]
     assert len(reads) == 2
     assert reads[0]["sessionId"] == THREAD_ID
-    assert reads[0]["maxResults"] == 1
+    assert reads[0]["maxResults"] == 2
     assert reads[1]["sessionId"] == writes_session_id(
         THREAD_ID, checkpoint(history_length)["id"]
     )
@@ -528,15 +528,22 @@ def test_non_checkpoint_conversations_do_not_force_full_scan(
 
     assert result is not None
     assert result.checkpoint["id"] == checkpoint(19)["id"]
-    # Head peek, one filtered request for the newest commit, pending writes.
-    assert len(service.calls) == 3
-    head, filtered = [
+    head, *rest = [
         params
         for operation, params in service.calls
         if operation == "ListEvents" and params["sessionId"] == THREAD_ID
     ]
-    assert head["maxResults"] == 1 and "filter" not in head
-    assert filtered["filter"]["eventMetadata"][0]["left"]["metadataKey"] == "lc_kind"
+    assert head["maxResults"] == 2 and "filter" not in head
+    if conversational_events == 1:
+        # The head page already holds the newest commit, then pending writes.
+        assert len(service.calls) == 2
+        assert rest == []
+    else:
+        # Head peek, one filtered request for the newest commit, pending writes.
+        assert len(service.calls) == 3
+        (filtered,) = rest
+        filter_key = filtered["filter"]["eventMetadata"][0]["left"]["metadataKey"]
+        assert filter_key == "lc_kind"
 
 
 def store_legacy_checkpoint(
@@ -1061,3 +1068,22 @@ def test_chunk_timestamps_precede_the_commit_and_are_deterministic(
     retried = [params for op, params in service.calls if op == "CreateEvent"]
     assert [p["clientToken"] for p in retried] == [p["clientToken"] for p in creates]
     assert [p["eventTimestamp"] for p in retried] == stamps
+
+
+def test_latest_checkpoint_breaks_timestamp_ties_by_checkpoint_id(
+    service: EventService, saver: AgentCoreMemorySaver
+) -> None:
+    shared_ts = datetime.datetime.now(datetime.UTC).isoformat()
+    # The service returns events sharing a millisecond in arbitrary order, so
+    # store the newer checkpoint first: the service then lists it last.
+    for index in (2, 1):
+        state = checkpoint(index)
+        state["ts"] = shared_ts
+        saver.put(config(), state, metadata(index), {"messages": str(index)})
+
+    result = AgentCoreMemorySaver(MEMORY_ID, checkpoint_format="snapshot").get_tuple(
+        config()
+    )
+
+    assert result is not None
+    assert result.checkpoint["id"] == checkpoint(2)["id"]
