@@ -136,6 +136,9 @@ _BEDROCK_CONTENT_BLOCK_KEYS = frozenset(
 )
 
 _MAX_CACHE_POINTS = 4
+_MEDIA_BLOCK_KEYS = ("document", "image", "video", "audio")
+_ANTHROPIC_CACHEABLE_DOCUMENT_FORMATS = frozenset({"pdf"})
+_NOVA_CACHEABLE_DOCUMENT_FORMATS = frozenset({"xlsx", "txt", "csv"})
 _MODEL_PROFILES = cast("ModelProfileRegistry", _PROFILES)
 
 
@@ -838,8 +841,12 @@ class ChatBedrockConverse(BaseChatModel):
                     isinstance(b, dict) and ("toolResult" in b or "toolUse" in b)
                     for b in last_content
                 )
-                if not has_tool_block and not any(
-                    _is_cache_point(b) for b in last_content
+                if (
+                    not has_tool_block
+                    and not _ends_with_uncacheable_media(
+                        last_content, is_anthropic=is_anthropic, is_nova=is_nova
+                    )
+                    and not any(_is_cache_point(b) for b in last_content)
                 ):
                     last_content.append(cache_block)
                     budget -= 1
@@ -869,6 +876,9 @@ class ChatBedrockConverse(BaseChatModel):
                 and not (
                     penultimate_content
                     and "reasoningContent" in penultimate_content[-1]
+                )
+                and not _ends_with_uncacheable_media(
+                    penultimate_content, is_anthropic=True, is_nova=False
                 )
             ):
                 penultimate_content.append(cache_block)
@@ -4088,6 +4098,29 @@ def _is_cache_point(cache_point: Any) -> bool:
     if cache_point_data is None:
         return False
     return cache_point_data.get("type") is not None
+
+
+def _ends_with_uncacheable_media(
+    content: List[Any], *, is_anthropic: bool, is_nova: bool
+) -> bool:
+    """Whether Bedrock would reject a cachePoint appended after the last block.
+
+    Bedrock rejects a cachePoint directly after most media blocks. Claude accepts
+    one after images and PDF documents; Nova after xlsx, txt and csv documents.
+    """
+    if not content or not isinstance(content[-1], dict):
+        return False
+    block = content[-1]
+    if not any(key in block for key in _MEDIA_BLOCK_KEYS):
+        return False
+    document_format = (block.get("document") or {}).get("format")
+    if is_nova:
+        return document_format not in _NOVA_CACHEABLE_DOCUMENT_FORMATS
+    if is_anthropic:
+        if "image" in block:
+            return False
+        return document_format not in _ANTHROPIC_CACHEABLE_DOCUMENT_FORMATS
+    return True
 
 
 def _count_cache_points(

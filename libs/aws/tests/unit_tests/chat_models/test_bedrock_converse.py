@@ -8346,6 +8346,82 @@ def test_apply_cache_points_skips_end_of_history_after_reasoning() -> None:
     assert params["toolConfig"]["tools"][-1] == {"cachePoint": {"type": "default"}}
 
 
+_CLAUDE = "us.anthropic.claude-sonnet-5"
+_NOVA = "us.amazon.nova-pro-v1:0"
+
+
+def _document(fmt: str) -> dict[str, Any]:
+    return {"document": {"format": fmt, "name": "report", "source": {"bytes": b"x"}}}
+
+
+@pytest.mark.parametrize(
+    ("model", "media_block", "expect_cache_point"),
+    [
+        (_CLAUDE, _document("pdf"), True),
+        (_CLAUDE, {"image": {"format": "png", "source": {"bytes": b"x"}}}, True),
+        (_CLAUDE, _document("xlsx"), False),
+        (_CLAUDE, _document("docx"), False),
+        (_CLAUDE, {"video": {"format": "mp4", "source": {"bytes": b"x"}}}, False),
+        (_NOVA, _document("xlsx"), True),
+        (_NOVA, _document("txt"), True),
+        (_NOVA, _document("csv"), True),
+        (_NOVA, _document("pdf"), False),
+        (_NOVA, {"image": {"format": "png", "source": {"bytes": b"x"}}}, False),
+    ],
+)
+def test_apply_cache_points_message_ending_in_media(
+    model: str, media_block: dict[str, Any], expect_cache_point: bool
+) -> None:
+    system: list[dict[str, Any]] = [{"text": "You are helpful."}]
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": [{"text": "handle it"}, media_block]},
+    ]
+    ChatBedrockConverse(
+        client=mock.MagicMock(),
+        model=model,
+        region_name="us-west-2",
+    )._apply_cache_points({"type": "ephemeral"}, system, messages)
+    expected = [{"text": "handle it"}, media_block]
+    if expect_cache_point:
+        expected.append({"cachePoint": {"type": "default"}})
+    assert messages[-1]["content"] == expected
+    assert system[-1] == {"cachePoint": {"type": "default"}}
+
+
+def test_apply_cache_points_text_after_media_still_cached() -> None:
+    document = _document("xlsx")
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": [document, {"text": "summarize this"}]},
+    ]
+    ChatBedrockConverse(
+        client=mock.MagicMock(),
+        model=_CLAUDE,
+        region_name="us-west-2",
+    )._apply_cache_points({"type": "ephemeral"}, [], messages)
+    assert messages[-1]["content"] == [
+        document,
+        {"text": "summarize this"},
+        {"cachePoint": {"type": "default"}},
+    ]
+
+
+def test_apply_cache_points_skips_end_of_history_after_media() -> None:
+    document = _document("xlsx")
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": [{"text": "Read this."}]},
+        {"role": "assistant", "content": [{"text": "Done."}]},
+        {"role": "user", "content": [{"text": "Now summarize it."}, document]},
+        {"role": "user", "content": [{"text": "Keep it short."}]},
+    ]
+    ChatBedrockConverse(
+        client=mock.MagicMock(),
+        model=_CLAUDE,
+        region_name="us-west-2",
+    )._apply_cache_points({"type": "ephemeral"}, [], messages)
+    assert messages[-2]["content"] == [{"text": "Now summarize it."}, document]
+    assert messages[-1]["content"][-1] == {"cachePoint": {"type": "default"}}
+
+
 def test_apply_cache_points_non_anthropic_no_end_of_history() -> None:
     system: list[dict[str, Any]] = [{"text": "System"}]
     messages: list[dict[str, Any]] = [
