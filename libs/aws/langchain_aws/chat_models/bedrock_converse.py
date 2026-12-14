@@ -65,7 +65,7 @@ from langchain_core.runnables import (
 )
 from langchain_core.tools import BaseTool
 from langchain_core.utils import get_pydantic_field_names, secret_from_env
-from langchain_core.utils._gateway import _apply_gateway_config
+from langchain_core.utils._gateway import _apply_gateway_config, _gateway_headers
 from langchain_core.utils.function_calling import (
     convert_to_openai_function,
     convert_to_openai_tool,
@@ -73,7 +73,14 @@ from langchain_core.utils.function_calling import (
 from langchain_core.utils.json import parse_partial_json
 from langchain_core.utils.pydantic import TypeBaseModel, is_basemodel_subclass
 from langchain_core.utils.utils import _build_model_kwargs
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    SecretStr,
+    model_validator,
+)
 from typing_extensions import Self
 
 from langchain_aws._version import _add_langchain_aws_version
@@ -631,6 +638,9 @@ class ChatBedrockConverse(BaseChatModel):
     default_headers: Mapping[str, str] | None = None
     """Headers to pass to the Anthropic clients, will be used for every API call."""
 
+    _langsmith_gateway_headers: dict[str, str] | None = PrivateAttr(default=None)
+    """Headers from `langsmith_gateway`, sent by the client but never serialized."""
+
     config: Any = None
     """An optional botocore.config.Config instance to pass to the client."""
 
@@ -1106,6 +1116,14 @@ class ChatBedrockConverse(BaseChatModel):
         """Validate that AWS credentials to and python package exists in environment."""
 
         effective_config = self._get_effective_config()
+        if self._langsmith_gateway_headers is None:
+            self._langsmith_gateway_headers = _gateway_headers()
+
+        def _add_gateway_headers(request: Any, **kwargs: Any) -> None:
+            # Registered on the service-wide event, which botocore runs after
+            # the per-operation `default_headers` handler, so these win.
+            for key, value in (self._langsmith_gateway_headers or {}).items():
+                request.headers[key] = value
 
         # Skip creating new client if passed in constructor
         if self.client is None:
@@ -1120,6 +1138,12 @@ class ChatBedrockConverse(BaseChatModel):
                 service_name="bedrock-runtime",
                 api_key=self.bedrock_api_key,
             )
+            # Only clients built here point at the gateway endpoint, so only
+            # they get the gateway headers.
+            if self._langsmith_gateway_headers:
+                self.client.meta.events.register(
+                    "before-send.bedrock-runtime", _add_gateway_headers
+                )
 
         # Create bedrock client for control plane API call
         if self.bedrock_client is None:
@@ -1138,6 +1162,10 @@ class ChatBedrockConverse(BaseChatModel):
                 service_name="bedrock",
                 api_key=self.bedrock_api_key,
             )
+            if self._langsmith_gateway_headers:
+                self.bedrock_client.meta.events.register(
+                    "before-send.bedrock", _add_gateway_headers
+                )
 
         if self.default_headers is not None:
 
