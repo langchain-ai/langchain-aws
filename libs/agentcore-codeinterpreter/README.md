@@ -130,7 +130,7 @@ for r in results:
 
 AgentCore sessions cannot be reconnected once stopped. Each session is a fresh, isolated MicroVM, and its files are gone when it ends. Sessions auto-expire after `session_timeout_seconds` (default 15 minutes, maximum 8 hours); calls after that return a session-expired error.
 
-`execute()` honors `timeout` by running the command under GNU `timeout` inside the sandbox. A command stopped this way returns exit code 124.
+`execute()` honors `timeout` by running the command under GNU `timeout` inside the sandbox. A command stopped this way returns exit code 124. Without a `timeout`, commands are stopped after 120 seconds, like the other Deep Agents backends, so a command that never finishes (such as `sudo` waiting for a password) doesn't use up the session. Pass `timeout` to `create()` to change this, or `timeout=None` for no limit; `timeout=0` on an `execute()` call turns off the limit for that call.
 
 AgentCore caps each request and response at 100 MB and gives each session 10 GB of disk. See [AgentCore quotas](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/bedrock-agentcore-limits.html).
 
