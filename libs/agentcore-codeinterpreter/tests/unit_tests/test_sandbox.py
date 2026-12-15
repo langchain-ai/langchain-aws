@@ -18,7 +18,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from botocore.eventstream import InvalidPayloadLength
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, EventStreamError
 from deepagents.backends.protocol import (
     EditResult,
     FileData,
@@ -1161,6 +1161,76 @@ def test_execute_reports_inactive_session_as_expired() -> None:
     result = sandbox.execute("echo hi")
     assert result.exit_code == 1
     assert "session has expired" in result.output
+
+
+def _make_timed_out_sandbox() -> tuple[AgentCoreSandbox, MagicMock]:
+    """Create a sandbox whose session timed out while a call was in flight."""
+    sandbox, interpreter = _make_sandbox()
+    interpreter.session_id = "ended-session"
+    interpreter.invoke.side_effect = ClientError(
+        {
+            "Error": {
+                "Code": "ConflictException",
+                "Message": (
+                    "The session ended-session ended before the request could "
+                    "complete, as it exceeded the configured session timeout."
+                ),
+            }
+        },
+        "InvokeCodeInterpreter",
+    )
+    return sandbox, interpreter
+
+
+def test_invoke_raises_session_expired_error_for_session_timeout_cutoff() -> None:
+    sandbox, _ = _make_timed_out_sandbox()
+    with pytest.raises(SessionExpiredError) as exc_info:
+        sandbox._invoke(method="executeCommand", params={"command": "sleep 120"})
+    assert exc_info.value.session_id == "ended-session"
+    assert exc_info.value.original.response["Error"]["Code"] == "ConflictException"
+
+
+def test_execute_reports_session_timeout_cutoff_as_expired() -> None:
+    sandbox, _ = _make_timed_out_sandbox()
+    result = sandbox.execute("sleep 120")
+    assert result.exit_code == 1
+    assert "session has expired" in result.output
+
+
+def test_execute_reports_session_timeout_cutoff_in_stream_as_expired() -> None:
+    """The service can also end the session inside the response stream."""
+
+    def ended_stream() -> Iterator[dict[str, Any]]:
+        yield {"result": {"content": [{"type": "text", "text": "partial"}]}}
+        # Stream errors carry the event name as the code, not the error shape name.
+        raise EventStreamError(
+            {
+                "Error": {
+                    "Code": "conflictException",
+                    "Message": (
+                        "The session ended-session ended before the request could "
+                        "complete, as it exceeded the configured session timeout."
+                    ),
+                }
+            },
+            "InvokeCodeInterpreter",
+        )
+
+    sandbox, mock = _make_sandbox()
+    mock.invoke.return_value = {"stream": ended_stream()}
+    result = sandbox.execute("sleep 120")
+    assert result.exit_code == 1
+    assert "session has expired" in result.output
+
+
+def test_invoke_reraises_other_conflict_errors() -> None:
+    sandbox, mock = _make_sandbox()
+    mock.invoke.side_effect = ClientError(
+        {"Error": {"Code": "ConflictException", "Message": "Request in progress"}},
+        "InvokeCodeInterpreter",
+    )
+    with pytest.raises(ClientError):
+        sandbox._invoke(method="executeCommand", params={"command": "echo"})
 
 
 def test_upload_files_logs_inactive_session_as_expired(
