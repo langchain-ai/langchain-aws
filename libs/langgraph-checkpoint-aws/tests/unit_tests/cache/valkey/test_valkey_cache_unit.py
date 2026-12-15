@@ -906,6 +906,38 @@ class TestValkeyCacheUnit:
             cache.clear()
             mock_aclear.assert_called_once()
 
+    async def test_sync_methods_inside_running_event_loop(
+        self, cache, mock_valkey_client, sample_data
+    ):
+        """Sync methods work when the calling thread has a running event loop.
+
+        This is the case in Jupyter, or when a sync ``graph.invoke`` with a
+        cached node is called from async code.
+        """
+        namespace_key = (("user", "123"), "test_key")
+
+        cache.set({namespace_key: (sample_data, None)})
+        mock_valkey_client.pipeline.return_value.execute.assert_called_once()
+
+        encoding, data = cache.serde.dumps_typed(sample_data)
+        mock_valkey_client.mget.return_value = [encoding.encode() + b":" + data]
+        assert cache.get([namespace_key]) == {namespace_key: sample_data}
+
+        mock_valkey_client.keys.return_value = ["test_cache:user/123/test_key"]
+        cache.clear()
+        mock_valkey_client.delete.assert_called_once_with(
+            "test_cache:user/123/test_key"
+        )
+
+    async def test_sync_method_errors_propagate_inside_running_event_loop(
+        self, cache, mock_valkey_client
+    ):
+        """Errors from the worker thread reach the sync caller unchanged."""
+        mock_valkey_client.mget.side_effect = ConnectionError("Connection failed")
+
+        with pytest.raises(ConnectionError):
+            cache.get([(("ns",), "key")])
+
     # ========== COMPREHENSIVE COVERAGE TESTS ==========
 
     def test_actual_import_and_basic_functionality(self):
