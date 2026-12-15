@@ -17,6 +17,7 @@ from typing import (
     Mapping,
     Optional,
     Sequence,
+    Set,
     Tuple,
     Type,
     TypeVar,
@@ -2663,7 +2664,6 @@ def _messages_to_bedrock(
                 sys_param_to_bedrock.append(s)
         bedrock_system.extend(sys_param_to_bedrock)
 
-    fallback_document_names: Dict[str, int] = {}
     for msg_idx, msg in enumerate(messages):
         # Dropping is scoped to assistant turns: that is where replayed
         # cross-provider history shows up, and where a rejected block would
@@ -2674,7 +2674,6 @@ def _messages_to_bedrock(
             msg.content,
             drop_unsupported=isinstance(msg, AIMessage),
             model_id=model_id,
-            fallback_document_names=fallback_document_names,
         )
         if isinstance(msg, HumanMessage):
             # If there's a human, tool, human message sequence, the
@@ -2763,6 +2762,7 @@ def _messages_to_bedrock(
     if not bedrock_messages:
         bedrock_messages.append({"role": "user", "content": [{"text": EMPTY_CONTENT}]})
     _make_tool_use_names_valid(bedrock_messages)
+    _make_document_names_unique(bedrock_messages)
 
     return bedrock_messages, bedrock_system
 
@@ -3076,35 +3076,23 @@ def _mime_type_to_format(mime_type: str) -> str:
     )
 
 
-def _fallback_document_name(
-    document_bytes: bytes, fallback_document_names: Optional[Dict[str, int]]
-) -> str:
+def _fallback_document_name(document_bytes: bytes) -> str:
     """Name an unnamed document so the same request always serializes the same way.
 
     Prompt caching matches on the serialized request, so the name is derived from
-    the document bytes rather than generated per call. Bedrock rejects duplicate
-    document names within a request, so repeats of the same bytes get ``-2``,
-    ``-3`` suffixes in order of appearance.
+    the document bytes rather than generated per call. Repeats within a request
+    are numbered by `_make_document_names_unique`.
 
     Args:
         document_bytes: The raw document content.
-        fallback_document_names: Occurrence counts per name for the request being
-            built. `None` when formatting a single block outside a request.
 
     Returns:
-        A 12-character hex digest, suffixed when the same bytes already appeared.
+        A 12-character hex digest of the bytes.
     """
-    name = hashlib.sha256(document_bytes).hexdigest()[:12]
-    if fallback_document_names is None:
-        return name
-    count = fallback_document_names.get(name, 0) + 1
-    fallback_document_names[name] = count
-    return name if count == 1 else f"{name}-{count}"
+    return hashlib.sha256(document_bytes).hexdigest()[:12]
 
 
-def _format_data_content_block(
-    block: dict, *, fallback_document_names: Optional[Dict[str, int]] = None
-) -> dict:
+def _format_data_content_block(block: dict) -> dict:
     """Format standard data content block to format expected by Converse API."""
     if block["type"] == "image":
         if "base64" in block or block.get("sourceType") == "base64":
@@ -3166,7 +3154,7 @@ def _format_data_content_block(
                     "'name': 'my-pdf'}"
                 )
                 formatted_block["document"]["name"] = _fallback_document_name(
-                    document_bytes, fallback_document_names
+                    document_bytes
                 )
         else:
             error_message = "File data only supported through in-line base64 format."
@@ -3294,7 +3282,6 @@ def _lc_content_to_bedrock(
     *,
     drop_unsupported: bool = False,
     model_id: Optional[str] = None,
-    fallback_document_names: Optional[Dict[str, int]] = None,
 ) -> List[Dict[str, Any]]:
     if isinstance(content, str):
         if not content or content.isspace():
@@ -3315,11 +3302,7 @@ def _lc_content_to_bedrock(
         elif isinstance(block, dict) and is_data_content_block(
             _camel_to_snake_keys(block)
         ):
-            bedrock_content.append(
-                _format_data_content_block(
-                    block, fallback_document_names=fallback_document_names
-                )
-            )
+            bedrock_content.append(_format_data_content_block(block))
         elif block["type"] == "text":
             if not block["text"] or (
                 isinstance(block["text"], str) and block["text"].isspace()
@@ -3489,7 +3472,6 @@ def _lc_content_to_bedrock(
                                 block["content"],
                                 drop_unsupported=drop_unsupported,
                                 model_id=model_id,
-                                fallback_document_names=fallback_document_names,
                             )
                         ),
                         "status": "error" if block.get("isError") else "success",
@@ -4019,6 +4001,48 @@ def _make_tool_use_names_valid(bedrock_messages: List[Dict[str, Any]]) -> None:
             valid = valid[:_TOOL_USE_NAME_MAX_LENGTH] or "_"
             if valid != name:
                 content[idx] = {**block, "toolUse": {**tool_use, "name": valid}}
+
+
+def _make_document_names_unique(bedrock_messages: List[Dict[str, Any]]) -> None:
+    """Number each repeated document name, since Converse rejects duplicates.
+
+    Bedrock checks document names across the whole request, history included, so
+    a file read twice or two files with the same name fail every later turn. The
+    first block keeps its name and later ones get ``-2``, ``-3`` in order of
+    appearance, so appending a turn never renames an earlier document and a cache
+    point placed after it still matches.
+    """
+    used: Set[str] = set()
+
+    def unique(name: str) -> str:
+        candidate, count = name, 1
+        while candidate in used:
+            count += 1
+            candidate = f"{name}-{count}"
+        used.add(candidate)
+        return candidate
+
+    def rename(blocks: List[Any]) -> List[Any]:
+        renamed = []
+        for block in blocks:
+            if isinstance(block, dict):
+                document = block.get("document")
+                if isinstance(document, dict) and isinstance(document.get("name"), str):
+                    name = unique(document["name"])
+                    if name != document["name"]:
+                        block = {**block, "document": {**document, "name": name}}
+                tool_result = block.get("toolResult")
+                if isinstance(tool_result, dict) and isinstance(
+                    tool_result.get("content"), list
+                ):
+                    content = rename(tool_result["content"])
+                    block = {**block, "toolResult": {**tool_result, "content": content}}
+            renamed.append(block)
+        return renamed
+
+    for message in bedrock_messages:
+        if isinstance(message.get("content"), list):
+            message["content"] = rename(message["content"])
 
 
 def _upsert_tool_calls_to_bedrock_content(
