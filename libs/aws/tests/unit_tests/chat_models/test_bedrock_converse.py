@@ -9675,6 +9675,8 @@ def test_messages_to_bedrock_makes_invalid_tool_call_names_valid() -> None:
         if "toolUse" in block
     ]
     assert names == ["search_documents_"]
+
+
 def _converse_client_error(code: str, status: int) -> Any:
     from botocore.exceptions import ClientError
 

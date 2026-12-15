@@ -1802,6 +1802,8 @@ def test_chat_bedrock_streaming_invoke_raises_on_cut_off_tool_call() -> None:
 
     with pytest.raises(ConnectionError, match="missing message_stop"):
         llm.bind_tools([write_file]).invoke("Write the config")
+
+
 class _ErrorRecorder(BaseCallbackHandler):
     """Record every ``on_llm_error`` call."""
 

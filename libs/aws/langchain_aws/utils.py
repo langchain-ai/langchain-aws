@@ -316,7 +316,13 @@ def _handle_bedrock_error(error: Exception) -> NoReturn:
     _raise_if_context_overflow(error)
 
     error_info = error.response.get("Error", {})
-    error_code = str(error_info.get("Code", "")).lower()
+    raw_error_code = error_info.get("Code")
+
+    # Preserve the original exception when Bedrock returns a non-string error code.
+    if raw_error_code is not None and not isinstance(raw_error_code, str):
+        raise error
+
+    error_code = str(raw_error_code or "").lower()
     error_message = str(error)
 
     if error_code == "accessdeniedexception" and "InvokeTool" in error_message:
