@@ -265,9 +265,9 @@ THREAD: Any = {"configurable": {"thread_id": "thread-1"}}
 @pytest.mark.parametrize(
     "cls", [AgentCorePaymentsCheckoutMiddleware, AgentCorePaymentsCheckoutBackend]
 )
-def test_marked_beta(cls: type) -> None:
-    """The class carries the beta marker."""
-    assert (cls.__doc__ or "").startswith(".. beta::")
+def test_not_marked_beta(cls: type) -> None:
+    """The class no longer carries the beta marker."""
+    assert ".. beta::" not in (cls.__doc__ or "")
 
 
 class TestConfig:
