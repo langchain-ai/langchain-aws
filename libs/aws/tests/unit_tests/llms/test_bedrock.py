@@ -1729,3 +1729,74 @@ def test_stream_closes_response_body_on_error_event() -> None:
             )
         )
     mock_body.close.assert_called_once()
+
+
+_CUT_OFF_ANTHROPIC_STREAM = _stream_events(
+    {"type": "message_start", "message": {"usage": {"input_tokens": 3}}},
+    {
+        "type": "content_block_delta",
+        "index": 0,
+        "delta": {"type": "text_delta", "text": "The deploy fail"},
+    },
+)
+
+
+def test_prepare_output_stream_raises_without_message_stop() -> None:
+    chunks = []
+    with pytest.raises(ConnectionError, match="missing message_stop"):
+        for chunk in LLMInputOutputAdapter.prepare_output_stream(
+            "anthropic", {"body": list(_CUT_OFF_ANTHROPIC_STREAM)}, messages_api=True
+        ):
+            chunks.append(chunk)
+    # The partial deltas are still streamed before the error is raised.
+    assert "".join(c.text for c in chunks) == "The deploy fail"
+
+
+@pytest.mark.asyncio
+async def test_aprepare_output_stream_raises_without_message_stop() -> None:
+    with pytest.raises(ConnectionError, match="missing message_stop"):
+        async for _ in LLMInputOutputAdapter.aprepare_output_stream(
+            "anthropic", {"body": list(_CUT_OFF_ANTHROPIC_STREAM)}, messages_api=True
+        ):
+            pass
+
+
+def test_chat_bedrock_streaming_invoke_raises_on_cut_off_tool_call() -> None:
+    from langchain_aws import ChatBedrock
+
+    events = _stream_events(
+        {"type": "message_start", "message": {"usage": {"input_tokens": 3}}},
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {
+                "type": "tool_use",
+                "id": "toolu_1",
+                "name": "write_file",
+                "input": {},
+            },
+        },
+        {
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {
+                "type": "input_json_delta",
+                "partial_json": '{"path": "a.yaml", "content": "replicas: 3\\npo',
+            },
+        },
+    )
+    mock_client = MagicMock()
+    mock_client.invoke_model_with_response_stream.return_value = {"body": list(events)}
+    llm = ChatBedrock(
+        client=mock_client,
+        model="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        region="us-west-2",
+        streaming=True,
+    )
+
+    def write_file(path: str, content: str) -> str:
+        """Write a file."""
+        return "ok"
+
+    with pytest.raises(ConnectionError, match="missing message_stop"):
+        llm.bind_tools([write_file]).invoke("Write the config")
