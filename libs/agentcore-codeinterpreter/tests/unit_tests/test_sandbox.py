@@ -33,6 +33,7 @@ from langchain_agentcore_codeinterpreter import AgentCoreSandbox
 from langchain_agentcore_codeinterpreter import sandbox as sandbox_module
 from langchain_agentcore_codeinterpreter.sandbox import (
     _AGENTCORE_EXECUTOR,
+    _BASE_GREP_HAS_IGNORE_CASE,
     _BASE_GREP_HAS_MAX_COUNT,
     _BASE_HAS_DELETE,
     DEFAULT_EXECUTE_TIMEOUT,
@@ -41,7 +42,10 @@ from langchain_agentcore_codeinterpreter.sandbox import (
 )
 
 #: Extra kwargs BaseSandbox.grep receives, which depends on the deepagents version.
-_GREP_KW: dict[str, Any] = {"max_count": None} if _BASE_GREP_HAS_MAX_COUNT else {}
+_GREP_KW: dict[str, Any] = {
+    **({"max_count": None} if _BASE_GREP_HAS_MAX_COUNT else {}),
+    **({"ignore_case": False} if _BASE_GREP_HAS_IGNORE_CASE else {}),
+}
 
 
 def _make_sandbox(
@@ -1644,7 +1648,9 @@ def test_grep_forwards_max_count() -> None:
     sandbox, _ = _make_sandbox(cwd="/opt/sandbox")
     with patch.object(BaseSandbox, "grep", return_value=GrepResult(matches=[])) as g:
         sandbox.grep("needle", "/src", max_count=5)
-        g.assert_called_once_with("needle", "/opt/sandbox/src", None, max_count=5)
+        g.assert_called_once_with(
+            "needle", "/opt/sandbox/src", None, **{**_GREP_KW, "max_count": 5}
+        )
 
 
 @pytest.mark.skipif(not _BASE_GREP_HAS_MAX_COUNT, reason="deepagents without max_count")
@@ -1652,7 +1658,33 @@ def test_agrep_forwards_max_count() -> None:
     sandbox, _ = _make_sandbox(cwd="/opt/sandbox")
     with patch.object(BaseSandbox, "grep", return_value=GrepResult(matches=[])) as g:
         asyncio.run(sandbox.agrep("needle", "/src", max_count=5))
-        g.assert_called_once_with("needle", "/opt/sandbox/src", None, max_count=5)
+        g.assert_called_once_with(
+            "needle", "/opt/sandbox/src", None, **{**_GREP_KW, "max_count": 5}
+        )
+
+
+@pytest.mark.skipif(
+    not _BASE_GREP_HAS_IGNORE_CASE, reason="deepagents without ignore_case"
+)
+def test_grep_forwards_ignore_case() -> None:
+    sandbox, _ = _make_sandbox(cwd="/opt/sandbox")
+    with patch.object(BaseSandbox, "grep", return_value=GrepResult(matches=[])) as g:
+        sandbox.grep("needle", "/src", ignore_case=True)
+        g.assert_called_once_with(
+            "needle", "/opt/sandbox/src", None, **{**_GREP_KW, "ignore_case": True}
+        )
+
+
+@pytest.mark.skipif(
+    not _BASE_GREP_HAS_IGNORE_CASE, reason="deepagents without ignore_case"
+)
+def test_agrep_forwards_ignore_case() -> None:
+    sandbox, _ = _make_sandbox(cwd="/opt/sandbox")
+    with patch.object(BaseSandbox, "grep", return_value=GrepResult(matches=[])) as g:
+        asyncio.run(sandbox.agrep("needle", "/src", ignore_case=True))
+        g.assert_called_once_with(
+            "needle", "/opt/sandbox/src", None, **{**_GREP_KW, "ignore_case": True}
+        )
 
 
 def test_grep_signature_advertises_max_count() -> None:
