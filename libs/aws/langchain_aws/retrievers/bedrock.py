@@ -268,7 +268,10 @@ class AmazonKnowledgeBasesRetriever(BaseRetriever):
         for result in results:
             content = AmazonKnowledgeBasesRetriever._get_content_from_result(result)
             result["type"] = result.get("content", {}).get("type", "TEXT")
-            result.pop("content")
+            raw_content = result.pop("content")
+            segment = raw_content.get("audio") or raw_content.get("video")
+            if segment:
+                result["segment_uri"] = segment.get("s3Uri")
             if "score" not in result:
                 result["score"] = 0
             if "metadata" in result:
@@ -308,6 +311,10 @@ class AmazonKnowledgeBasesRetriever(BaseRetriever):
         elif content["type"] == "ROW":
             row: Optional[List[dict]] = content.get("row", [])
             return json.dumps(row if row else [])
+        elif content["type"] == "AUDIO":
+            return (content.get("audio") or {}).get("transcription")
+        elif content["type"] == "VIDEO":
+            return (content.get("video") or {}).get("summary")
         else:
             # future proofing this class to prevent code breaks if new types
             # are introduced
