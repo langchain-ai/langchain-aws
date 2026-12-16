@@ -61,7 +61,9 @@ DEFAULT_EXECUTE_TIMEOUT = 120
 # overrides below only forward to them when the installed version has them,
 # so the package keeps working on the minimum supported deepagents.
 _BASE_HAS_DELETE = hasattr(BaseSandbox, "delete")
-_BASE_GREP_HAS_MAX_COUNT = "max_count" in inspect.signature(BaseSandbox.grep).parameters
+_BASE_GREP_PARAMS = inspect.signature(BaseSandbox.grep).parameters
+_BASE_GREP_HAS_MAX_COUNT = "max_count" in _BASE_GREP_PARAMS
+_BASE_GREP_HAS_IGNORE_CASE = "ignore_case" in _BASE_GREP_PARAMS
 
 
 class _ToolError(Exception):
@@ -1021,20 +1023,20 @@ class AgentCoreSandbox(BaseSandbox):
         glob: str | None = None,
         *,
         max_count: int | None = None,
+        ignore_case: bool = False,
     ) -> GrepResult:
         """Search file contents, resolving ``path`` against the sandbox cwd.
 
-        ``max_count`` is passed to ``BaseSandbox`` so the search stops early
-        inside the sandbox, rather than returning every match for Deep Agents
-        to trim afterwards. Older deepagents releases without the parameter
-        ignore it.
+        ``max_count`` and ``ignore_case`` are passed to ``BaseSandbox`` only
+        on deepagents releases that accept them.
         """
         resolved = self._to_absolute_path(path) if path else path
+        kwargs: dict[str, Any] = {}
         if _BASE_GREP_HAS_MAX_COUNT:
-            # Only reached on deepagents releases that accept max_count; the
-            # type checker sees whichever version is locked.
-            return super().grep(pattern, resolved, glob, max_count=max_count)  # type: ignore[call-arg]
-        return super().grep(pattern, resolved, glob)
+            kwargs["max_count"] = max_count
+        if _BASE_GREP_HAS_IGNORE_CASE:
+            kwargs["ignore_case"] = ignore_case
+        return super().grep(pattern, resolved, glob, **kwargs)
 
     if _BASE_HAS_DELETE:
 
@@ -1242,6 +1244,7 @@ class AgentCoreSandbox(BaseSandbox):
         glob: str | None = None,
         *,
         max_count: int | None = None,
+        ignore_case: bool = False,
     ) -> GrepResult:
         """Async version of :meth:`grep`.
 
@@ -1252,6 +1255,8 @@ class AgentCoreSandbox(BaseSandbox):
             glob: Optional file-name glob to restrict the search.
             max_count: Stop after this many matches, when supported by the
                 installed deepagents.
+            ignore_case: Match case-insensitively, when supported by the
+                installed deepagents.
 
         Returns:
             ``GrepResult`` with a list of matches or ``error`` on failure.
@@ -1259,7 +1264,9 @@ class AgentCoreSandbox(BaseSandbox):
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(
             _AGENTCORE_EXECUTOR,
-            lambda: self.grep(pattern, path, glob, max_count=max_count),
+            lambda: self.grep(
+                pattern, path, glob, max_count=max_count, ignore_case=ignore_case
+            ),
         )
 
     async def aglob(
