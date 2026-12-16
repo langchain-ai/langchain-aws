@@ -52,6 +52,11 @@ INTEGRATION_SOURCE = "langchain-deepagents"
 #: Exit status GNU ``timeout`` returns when it stops a command.
 _TIMEOUT_EXIT_CODE = 124
 
+#: Seconds ``execute`` lets a command run when the caller gives no timeout. The
+#: same as the other Deep Agents backends, and below the Code Interpreter
+#: client's 300-second read timeout.
+DEFAULT_EXECUTE_TIMEOUT = 120
+
 # Newer deepagents releases add methods and parameters to BaseSandbox. The
 # overrides below only forward to them when the installed version has them,
 # so the package keeps working on the minimum supported deepagents.
@@ -365,6 +370,7 @@ class AgentCoreSandbox(BaseSandbox):
         *,
         interpreter: CodeInterpreter,
         cwd: str | None = None,
+        timeout: int | None = DEFAULT_EXECUTE_TIMEOUT,
     ) -> None:
         """Create a backend wrapping an active CodeInterpreter session.
 
@@ -380,8 +386,13 @@ class AgentCoreSandbox(BaseSandbox):
                 paths and to strip the prefix before the AgentCore
                 ``writeFiles`` API. When omitted, the cwd is detected
                 automatically on the first path operation via ``pwd``.
+            timeout: Seconds :meth:`execute` lets each command run when the
+                call gives no ``timeout``, so a command that never finishes
+                doesn't hold the session until it ends. ``None`` means no
+                limit.
         """
         self._interpreter = interpreter
+        self._default_timeout = timeout
         self._cwd: str | None = cwd.rstrip("/") if cwd is not None else None
         self._owns_interpreter = False
 
@@ -394,6 +405,7 @@ class AgentCoreSandbox(BaseSandbox):
         identifier: str | None = None,
         session_timeout_seconds: int = 900,
         cwd: str | None = None,
+        timeout: int | None = DEFAULT_EXECUTE_TIMEOUT,
     ) -> AgentCoreSandbox:
         """Start a Code Interpreter session and return a sandbox that owns it.
 
@@ -412,6 +424,9 @@ class AgentCoreSandbox(BaseSandbox):
                 15 minutes, which long agent runs can exceed; the maximum is
                 28,800 (8 hours).
             cwd: The sandbox working directory, if already known.
+            timeout: Seconds :meth:`execute` lets each command run when the
+                call gives no ``timeout``; ``session_timeout_seconds`` is the
+                lifetime of the whole session. ``None`` means no limit.
 
         Returns:
             A sandbox wrapping the started session.
@@ -431,7 +446,7 @@ class AgentCoreSandbox(BaseSandbox):
         if identifier is not None:
             start_kwargs["identifier"] = identifier
         interpreter.start(**start_kwargs)
-        sandbox = cls(interpreter=interpreter, cwd=cwd)
+        sandbox = cls(interpreter=interpreter, cwd=cwd, timeout=timeout)
         sandbox._owns_interpreter = True
         return sandbox
 
@@ -481,7 +496,7 @@ class AgentCoreSandbox(BaseSandbox):
             The working directory with any trailing slash stripped.
         """
         if self._cwd is None:
-            result = self.execute("pwd")
+            result = self.execute("pwd", timeout=0)
             if result.exit_code not in (0, None) or not result.output.strip():
                 raise RuntimeError(
                     f"Failed to detect sandbox working directory: "
@@ -625,8 +640,9 @@ class AgentCoreSandbox(BaseSandbox):
         Args:
             command: Shell command string to execute.
             timeout: Seconds to let the command run before it is stopped.
-                ``None`` or ``0`` means no limit beyond the service's own
-                request timeout. Enforced with GNU ``timeout`` inside the
+                ``None`` uses the sandbox's ``timeout``, and ``0``
+                means no limit beyond the service's own request timeout.
+                Enforced with GNU ``timeout`` inside the
                 sandbox, which sends SIGTERM and then SIGKILL five seconds
                 later.
 
@@ -636,6 +652,8 @@ class AgentCoreSandbox(BaseSandbox):
             one, which Deep Agents treats as an unknown outcome rather than a
             success.
         """
+        if timeout is None:
+            timeout = self._default_timeout
         to_run = command
         if timeout:
             # ``sh`` rather than ``bash``: commands normally run under /bin/sh,
@@ -805,7 +823,8 @@ class AgentCoreSandbox(BaseSandbox):
         quoted = " ".join(shlex.quote(p) for p in paths)
         result = self.execute(
             f'for f in {quoted}; do if [ -d "$f" ]; then echo -1; '
-            f'elif [ -f "$f" ]; then wc -c < "$f"; else echo -; fi; done'
+            f'elif [ -f "$f" ]; then wc -c < "$f"; else echo -; fi; done',
+            timeout=0,
         )
         lines = result.output.split()
         if result.exit_code != 0 or len(lines) != len(paths):
@@ -839,7 +858,8 @@ class AgentCoreSandbox(BaseSandbox):
             for offset in range(0, size, _READ_CHUNK_BYTES):
                 result = self.execute(
                     f"tail -c +{offset + 1} {source} | "
-                    f"head -c {_READ_CHUNK_BYTES} | base64 -w0 > {target}"
+                    f"head -c {_READ_CHUNK_BYTES} | base64 -w0 > {target}",
+                    timeout=0,
                 )
                 if result.exit_code != 0:
                     logger.error("Error encoding chunk of %s: %s", path, result.output)
@@ -963,7 +983,7 @@ class AgentCoreSandbox(BaseSandbox):
         command = _assemble_command(
             absolute, scratch, f"{cwd}/{rel_path}", len(content)
         )
-        result = self.execute(command)
+        result = self.execute(command, timeout=0)
         if result.exit_code != 0:
             logger.error(
                 "Error assembling uploaded parts of %s: %s", path, result.output
@@ -979,7 +999,7 @@ class AgentCoreSandbox(BaseSandbox):
             paths: Absolute paths to delete.
         """
         if paths:
-            self.execute("rm -f " + " ".join(shlex.quote(p) for p in paths))
+            self.execute("rm -f " + " ".join(shlex.quote(p) for p in paths), timeout=0)
 
     def ls(self, path: str) -> LsResult:
         """List a directory, resolving ``path`` against the sandbox cwd."""

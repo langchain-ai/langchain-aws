@@ -35,6 +35,7 @@ from langchain_agentcore_codeinterpreter.sandbox import (
     _AGENTCORE_EXECUTOR,
     _BASE_GREP_HAS_MAX_COUNT,
     _BASE_HAS_DELETE,
+    DEFAULT_EXECUTE_TIMEOUT,
     INTEGRATION_SOURCE,
     SessionExpiredError,
 )
@@ -108,7 +109,7 @@ def test_execute_calls_invoke_correctly() -> None:
             ]
         }
     )
-    result = sandbox.execute("echo ok")
+    result = sandbox.execute("echo ok", timeout=0)
     mock.invoke.assert_called_once_with(
         method="executeCommand", params={"command": "echo ok"}
     )
@@ -1548,10 +1549,46 @@ def test_non_write_is_error_does_not_raise() -> None:
 # ------------------------------------------------------------------
 
 
-def test_execute_without_timeout_sends_command_unchanged() -> None:
+def test_execute_without_timeout_uses_default_timeout() -> None:
+    """A command that never finishes would otherwise hold the session until it ends."""
     sandbox, mock = _make_sandbox(_result(0))
     sandbox.execute("echo hi")
-    assert mock.invoke.call_args.kwargs["params"] == {"command": "echo hi"}
+    sent = mock.invoke.call_args.kwargs["params"]["command"]
+    assert sent == f"timeout -k 5 {DEFAULT_EXECUTE_TIMEOUT}s sh -c 'echo hi'"
+
+
+def test_execute_timeout_overrides_sandbox_timeout() -> None:
+    interpreter = MagicMock()
+    interpreter.invoke.return_value = _result(0)
+    sandbox = AgentCoreSandbox(interpreter=interpreter, timeout=60)
+    sandbox.execute("echo hi", timeout=5)
+    sent = interpreter.invoke.call_args.kwargs["params"]["command"]
+    assert sent == "timeout -k 5 5s sh -c 'echo hi'"
+
+
+def test_execute_uses_sandbox_timeout() -> None:
+    interpreter = MagicMock()
+    interpreter.invoke.return_value = _result(0)
+    sandbox = AgentCoreSandbox(interpreter=interpreter, timeout=60)
+    sandbox.execute("echo hi")
+    sent = interpreter.invoke.call_args.kwargs["params"]["command"]
+    assert sent == "timeout -k 5 60s sh -c 'echo hi'"
+
+
+def test_execute_without_sandbox_timeout_sends_command_unchanged() -> None:
+    interpreter = MagicMock()
+    interpreter.invoke.return_value = _result(0)
+    sandbox = AgentCoreSandbox(interpreter=interpreter, timeout=None)
+    sandbox.execute("echo hi")
+    assert interpreter.invoke.call_args.kwargs["params"] == {"command": "echo hi"}
+
+
+def test_cwd_detection_has_no_time_limit() -> None:
+    """The sandbox's own commands keep running without a limit."""
+    sandbox, mock = _make_sandbox(_result(0, "/opt/sandbox"))
+    sandbox.ls("/")
+    first = mock.invoke.call_args_list[0].kwargs["params"]
+    assert first == {"command": "pwd"}
 
 
 def test_execute_timeout_wraps_command() -> None:
@@ -1683,6 +1720,13 @@ def test_create_passes_identifier_and_session() -> None:
     ci_cls.return_value.start.assert_called_once_with(
         session_timeout_seconds=900, identifier="my-ci"
     )
+
+
+@pytest.mark.parametrize("timeout", [None, 300])
+def test_create_passes_timeout(timeout: int | None) -> None:
+    with patch("bedrock_agentcore.tools.code_interpreter_client.CodeInterpreter"):
+        sandbox = AgentCoreSandbox.create(region="us-west-2", timeout=timeout)
+    assert sandbox._default_timeout == timeout
 
 
 def test_context_manager_stops_owned_session_once() -> None:
