@@ -732,7 +732,15 @@ class LLMInputOutputAdapter:
             messages_api=messages_api,
             coerce_content_to_string=coerce_content_to_string,
         )
-        while (chunk := await asyncio.to_thread(next, chunks, None)) is not None:
+        while True:
+            read = asyncio.create_task(asyncio.to_thread(next, chunks, None))
+            try:
+                chunk = await asyncio.shield(read)
+            except asyncio.CancelledError:
+                await asyncio.gather(read, return_exceptions=True)
+                raise
+            if chunk is None:
+                return
             yield chunk
 
 
