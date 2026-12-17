@@ -725,13 +725,14 @@ class LLMInputOutputAdapter:
     ) -> AsyncIterator[Union[GenerationChunk, AIMessageChunk]]:
         # The body is the same synchronous botocore EventStream in both paths, so
         # reuse the sync parser instead of keeping a second copy of its end rules.
-        for chunk in cls.prepare_output_stream(
+        chunks = cls.prepare_output_stream(
             provider,
             response,
             stop,
             messages_api=messages_api,
             coerce_content_to_string=coerce_content_to_string,
-        ):
+        )
+        while (chunk := await asyncio.to_thread(next, chunks, None)) is not None:
             yield chunk
 
 

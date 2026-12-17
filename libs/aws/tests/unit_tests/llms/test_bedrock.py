@@ -1,6 +1,8 @@
 # type:ignore
 
 import json
+import threading
+from collections.abc import Iterator
 from typing import AsyncGenerator, Dict, Optional
 from unittest.mock import MagicMock, patch
 
@@ -1365,6 +1367,22 @@ async def test_astream_request_format_error_points_to_converse() -> None:
             pass
 
     assert "ChatBedrockConverse" in exc_info.value.__notes__[0]
+
+
+@pytest.mark.asyncio
+async def test_astream_reads_body_off_event_loop() -> None:
+    loop_thread = threading.get_ident()
+
+    def events() -> Iterator[dict[str, dict[str, bytes]]]:
+        for event in MOCK_STREAMING_RESPONSE_ANTHROPIC:
+            assert threading.get_ident() != loop_thread
+            yield event
+
+    client = MagicMock()
+    client.invoke_model_with_response_stream.return_value = {"body": events()}
+    llm = BedrockLLM(client=client, model="anthropic.claude-v2", region="us-west-2")
+
+    assert [chunk async for chunk in llm.astream("Hello")] == ["Thank", " you."]
 
 
 @pytest.mark.asyncio
