@@ -1761,6 +1761,37 @@ async def test_aprepare_output_stream_raises_without_message_stop() -> None:
             pass
 
 
+_CUT_OFF_NOVA_STREAM = _stream_events(
+    {"messageStart": {"role": "assistant"}},
+    {"contentBlockDelta": {"delta": {"text": "The deploy fail"}}},
+)
+
+
+def test_prepare_output_stream_raises_without_nova_message_stop() -> None:
+    chunks = []
+    with pytest.raises(ConnectionError, match="missing messageStop"):
+        for chunk in LLMInputOutputAdapter.prepare_output_stream(
+            "nova", {"body": list(_CUT_OFF_NOVA_STREAM)}
+        ):
+            chunks.append(chunk)
+    assert "".join(c.text for c in chunks) == "The deploy fail"
+
+
+@pytest.mark.asyncio
+async def test_bedrock_llm_nova_astream_raises_without_message_stop() -> None:
+    mock_client = MagicMock()
+    mock_client.invoke_model_with_response_stream.return_value = {
+        "body": list(_CUT_OFF_NOVA_STREAM)
+    }
+    llm = BedrockLLM(
+        client=mock_client, model="us.amazon.nova-2-lite-v1:0", region="us-east-1"
+    )
+
+    with pytest.raises(ConnectionError, match="missing messageStop"):
+        async for _ in llm.astream("Hello"):
+            pass
+
+
 def test_chat_bedrock_streaming_invoke_raises_on_cut_off_tool_call() -> None:
     from langchain_aws import ChatBedrock
 
