@@ -682,6 +682,7 @@ class InMemoryVectorStore(VectorStore):
             List of IDs added to the `VectorStore`.
 
         """
+        texts_list = list(texts)
         ids = []
 
         # Get keys or ids from kwargs
@@ -690,17 +691,17 @@ class InMemoryVectorStore(VectorStore):
 
         # type check for metadata
         if metadatas:
-            if isinstance(metadatas, list) and len(metadatas) != len(texts):  # type: ignore
+            if isinstance(metadatas, list) and len(metadatas) != len(texts_list):
                 raise ValueError("Number of metadatas must match number of texts")
             if not (isinstance(metadatas, list) and isinstance(metadatas[0], dict)):
                 raise ValueError("Metadatas must be a list of dicts")
 
-        embeddings = embeddings or self._embeddings.embed_documents(list(texts))
+        embeddings = embeddings or self._embeddings.embed_documents(texts_list)
         self._create_index_if_not_exist(dim=len(embeddings[0]))
 
         # Write data to InMemoryVectorStore
         pipeline = self.client.pipeline(transaction=False)
-        for i, text in enumerate(texts):
+        for i, text in enumerate(texts_list):
             # Use provided values by default or fallback
             key = keys_or_ids[i] if keys_or_ids else str(uuid.uuid4().hex)
             if not key.startswith(self.key_prefix + ":"):
