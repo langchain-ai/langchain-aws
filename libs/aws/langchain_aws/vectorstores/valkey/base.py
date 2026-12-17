@@ -351,6 +351,7 @@ class ValkeyVectorStore(VectorStore):
             List of (document, score) tuples.
         """
         from glide_shared.commands.server_modules.ft_options.ft_search_options import (
+            FtSearchLimit,
             FtSearchOptions,
         )
         from glide_sync import ft
@@ -367,7 +368,12 @@ class ValkeyVectorStore(VectorStore):
             self.client,
             self.index_name,
             base_query,
-            options=FtSearchOptions(params=params),  # type: ignore[arg-type]
+            # FT.SEARCH returns 10 results unless LIMIT says otherwise, even
+            # when the KNN clause asks for more.
+            options=FtSearchOptions(
+                params=params,  # type: ignore[arg-type]
+                limit=FtSearchLimit(0, k),
+            ),
         )
 
         # results format: [count, {key: {field: value}}]
