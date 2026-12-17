@@ -3938,6 +3938,28 @@ def test__messages_to_bedrock_renaming_leaves_the_input_blocks_alone() -> None:
     assert document["name"] == "report"
 
 
+@pytest.mark.parametrize(
+    ("filenames", "expected"),
+    [
+        (["report.txt"], ["report-txt"]),
+        (["report.txt", "report.txt"], ["report-txt", "report-txt-2"]),
+        (["report-txt", "report.txt"], ["report-txt", "report-txt-2"]),
+        (["q3_report  v2.txt"], ["q3_report v2-txt"]),
+        (["(draft) [v2]"], ["(draft) [v2]"]),
+        (["..."], ["-"]),
+        (["  "], ["_"]),
+    ],
+)
+def test__messages_to_bedrock_document_names_are_made_valid(
+    filenames: List[str], expected: List[str]
+) -> None:
+    messages: List[BaseMessage] = [
+        HumanMessage(content=[_named_file_block(name) for name in filenames])
+    ]
+
+    assert _serialized_document_names(messages) == expected
+
+
 def test__lc_content_to_bedrock_text_mime_type_image_still_rejected() -> None:
     with pytest.raises(ValueError, match="Unsupported MIME type"):
         _lc_content_to_bedrock(

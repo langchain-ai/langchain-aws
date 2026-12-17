@@ -4003,18 +4003,24 @@ def _make_tool_use_names_valid(bedrock_messages: List[Dict[str, Any]]) -> None:
                 content[idx] = {**block, "toolUse": {**tool_use, "name": valid}}
 
 
-def _make_document_names_unique(bedrock_messages: List[Dict[str, Any]]) -> None:
-    """Number each repeated document name, since Converse rejects duplicates.
+_DOCUMENT_NAME_INVALID_CHARS = re.compile(r"[^a-zA-Z0-9 _()\[\]-]+")
 
-    Bedrock checks document names across the whole request, history included, so
-    a file read twice or two files with the same name fail every later turn. The
-    first block keeps its name and later ones get ``-2``, ``-3`` in order of
-    appearance, so appending a turn never renames an earlier document and a cache
-    point placed after it still matches.
+
+def _make_document_names_unique(bedrock_messages: List[Dict[str, Any]]) -> None:
+    """Make every document name valid and unique, since Converse rejects both.
+
+    Converse accepts only alphanumerics, single spaces, hyphens, underscores,
+    parentheses and square brackets in a name, so ``report.txt`` becomes
+    ``report-txt``. It also checks names across the whole request, history
+    included, so a file read twice or two files with the same name fail every
+    later turn. The first block keeps its name and later ones get ``-2``, ``-3``
+    in order of appearance, so appending a turn never renames an earlier document
+    and a cache point placed after it still matches.
     """
     used: Set[str] = set()
 
     def unique(name: str) -> str:
+        name = _DOCUMENT_NAME_INVALID_CHARS.sub("-", " ".join(name.split())) or "_"
         candidate, count = name, 1
         while candidate in used:
             count += 1
