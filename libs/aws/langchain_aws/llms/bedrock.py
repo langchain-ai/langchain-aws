@@ -34,6 +34,7 @@ from typing_extensions import Self
 from langchain_aws._version import _add_langchain_aws_version
 from langchain_aws.function_calling import _tools_in_params
 from langchain_aws.utils import (
+    _handle_bedrock_error,
     anthropic_tokens_supported,
     create_aws_client,
     enforce_stop_tokens,
@@ -1275,9 +1276,9 @@ class BedrockBase(BaseLanguageModel, ABC):
         except Exception as e:
             logger.exception("Error raised by bedrock service")
             _add_converse_hint(e, self.model_id)
-            if run_manager is not None:
-                run_manager.on_llm_error(e)
-            raise e
+            # The caller (`BaseLLM`/`BaseChatModel`) reports this error to the
+            # callbacks, so only map it here.
+            _handle_bedrock_error(e)
 
         if stop is not None:
             text = enforce_stop_tokens(text, stop)
@@ -1421,9 +1422,9 @@ class BedrockBase(BaseLanguageModel, ABC):
         except Exception as e:
             logger.exception("Error raised by bedrock service")
             _add_converse_hint(e, self.model_id)
-            if run_manager is not None:
-                run_manager.on_llm_error(e)
-            raise e
+            # The caller (`BaseLLM`/`BaseChatModel`) reports this error to the
+            # callbacks, so only map it here.
+            _handle_bedrock_error(e)
 
         try:
             for chunk in LLMInputOutputAdapter.prepare_output_stream(
@@ -1437,6 +1438,11 @@ class BedrockBase(BaseLanguageModel, ABC):
                 # verify and raise callback error if any middleware intervened
                 if not isinstance(chunk, AIMessageChunk):
                     self._get_bedrock_services_signal(chunk.generation_info)  # type: ignore[arg-type]
+        except Exception as e:
+            _add_converse_hint(e, self.model_id)
+            # The caller (`BaseLLM`/`BaseChatModel`) reports this error to the
+            # callbacks, so only map it here.
+            _handle_bedrock_error(e)
         finally:
             stream = response.get("body")
             if stream and hasattr(stream, "close"):
@@ -1506,9 +1512,11 @@ class BedrockBase(BaseLanguageModel, ABC):
                     **request_options
                 ),
             )
-        except ClientError as e:
+        except Exception as e:
             _add_converse_hint(e, self.model_id)
-            raise
+            # The caller (`BaseLLM`/`BaseChatModel`) reports this error to the
+            # callbacks, so only map it here.
+            _handle_bedrock_error(e)
 
         try:
             async for chunk in LLMInputOutputAdapter.aprepare_output_stream(
@@ -1518,6 +1526,8 @@ class BedrockBase(BaseLanguageModel, ABC):
                 True if (messages and provider == "anthropic") else False,
             ):
                 yield chunk
+        except Exception as e:
+            _handle_bedrock_error(e)
         finally:
             stream = response.get("body")
             if stream and hasattr(stream, "close"):
