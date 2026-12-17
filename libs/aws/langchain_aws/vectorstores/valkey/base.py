@@ -34,12 +34,30 @@ def _default_relevance_score(val: float) -> float:
     return 1 - val
 
 
+def _is_missing_index_error(error: Exception) -> bool:
+    """Whether a server error from `FT.INFO` means the index does not exist.
+
+    valkey-search answers "Index: with name '<name>' not found in database 0";
+    RediSearch-compatible servers answer "Unknown index name".
+    """
+    message = str(error).lower()
+    return "not found" in message or "unknown index" in message
+
+
 def check_index_exists(client: GlideClientType, index_name: str) -> bool:
     """Check if Valkey index exists."""
-    try:
-        from glide_sync import ft
+    from glide_shared.exceptions import RequestError
+    from glide_sync import ft
 
+    try:
         ft.info(client, index_name)
+    except RequestError as e:
+        # GLIDE reports server errors as `RequestError`, which does not derive
+        # from any of the builtin exceptions below.
+        if not _is_missing_index_error(e):
+            raise
+        logger.debug(f"Index does not exist: {e}")
+        return False
     except (KeyError, ValueError, RuntimeError) as e:
         logger.debug(f"Index does not exist: {e}")
         return False
