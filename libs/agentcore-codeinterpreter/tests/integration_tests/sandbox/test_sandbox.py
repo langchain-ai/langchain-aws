@@ -271,3 +271,24 @@ class TestAgentCoreSandboxTimeout:
             result = sandbox.execute("sleep 3; echo done", timeout=0)
             assert result.exit_code == 0
             assert "done" in result.output
+
+
+class TestAgentCoreSandboxCancel:
+    """A cancelled ``aexecute`` stops its command in the sandbox."""
+
+    def test_cancelled_aexecute_stops_command(self, sandbox: AgentCoreSandbox) -> None:
+        rows = "/tmp/cancel-rows"
+        loop = f"(while true; do echo row >> {rows}; sleep 0.2; done) & wait"
+
+        async def run() -> str:
+            call = asyncio.ensure_future(sandbox.aexecute(loop, timeout=0))
+            await asyncio.sleep(2)
+            call.cancel()
+            await asyncio.wait({call})
+            assert call.cancelled()
+            result = await sandbox.aexecute(f"wc -l < {rows}; sleep 1; wc -l < {rows}")
+            return result.output
+
+        before, after = asyncio.run(run()).split()
+        assert int(before) > 0
+        assert before == after

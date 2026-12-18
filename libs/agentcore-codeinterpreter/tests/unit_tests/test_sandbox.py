@@ -1852,3 +1852,113 @@ def test_execute_preserves_real_crlf() -> None:
     """A file's own "\\r\\n" arrives as "\\r\\r\\n" and must come back as "\\r\\n"."""
     sandbox, _ = _make_sandbox(_result(0, "a\r\r\nb\r\r\n"))
     assert sandbox.execute("cat crlf.txt").output == "a\r\nb\r\n"
+
+
+# ------------------------------------------------------------------
+# Stopping a cancelled aexecute
+# ------------------------------------------------------------------
+
+
+def _sent_commands(mock: MagicMock) -> list[str]:
+    return [c.kwargs["params"]["command"] for c in mock.invoke.call_args_list]
+
+
+def test_aexecute_records_session_and_keeps_result(tmp_path: Path) -> None:
+    """The pid file wrapper runs the command unchanged and removes the file."""
+    sandbox, mock = _make_sandbox(_result(0, "ok"))
+    asyncio.run(sandbox.aexecute("echo ok", timeout=0))
+    sent = _sent_commands(mock)[0]
+    pid_file = sent.split("echo $$ > ", 1)[1].split("\n", 1)[0]
+
+    local = sent.replace(pid_file, str(tmp_path / "pid"))
+    script = local.replace("echo ok", "echo out; exit 3")
+    done = subprocess.run(["sh", "-c", script], capture_output=True, text=True)
+    assert done.returncode == 3
+    assert done.stdout == "out\n"
+    assert not (tmp_path / "pid").exists()
+
+
+def test_execute_does_not_record_session() -> None:
+    sandbox, mock = _make_sandbox(_result(0, "ok"))
+    sandbox.execute("echo ok", timeout=0)
+    assert _sent_commands(mock) == ["echo ok"]
+
+
+def test_cancelled_aexecute_kills_its_session() -> None:
+    import threading
+
+    sandbox, mock = _make_sandbox()
+    started = threading.Event()
+    killed = threading.Event()
+
+    def invoke(method: str, params: dict[str, Any]) -> dict[str, Any]:
+        if "pkill -KILL -s" in params["command"]:
+            killed.set()
+            return _result(0)
+        started.set()
+        killed.wait(5)
+        return _result(137)
+
+    mock.invoke.side_effect = invoke
+
+    async def run() -> None:
+        call = asyncio.ensure_future(sandbox.aexecute("sleep 100"))
+        await asyncio.to_thread(started.wait, 5)
+        call.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+
+    asyncio.run(run())
+    first, stop = _sent_commands(mock)
+    pid_file = first.split("echo $$ > ", 1)[1].split("\n", 1)[0]
+    assert f"f={pid_file};" in stop
+
+
+def test_finished_aexecute_sends_no_stop() -> None:
+    sandbox, mock = _make_sandbox(_result(0, "ok"))
+    asyncio.run(sandbox.aexecute("echo ok"))
+    assert len(_sent_commands(mock)) == 1
+
+
+def _quota_error() -> ClientError:
+    return ClientError(
+        {"Error": {"Code": "ServiceQuotaExceededException", "Message": "full"}},
+        "InvokeCodeInterpreter",
+    )
+
+
+def test_stop_retries_while_session_is_full() -> None:
+    sandbox, mock = _make_sandbox()
+    mock.invoke.side_effect = [_quota_error(), _quota_error(), _result(0)]
+    with patch.object(sandbox_module.time, "sleep"):
+        sandbox._kill_session("/tmp/.agentcore-sandbox-x.pid")
+    assert mock.invoke.call_count == 3
+
+
+def test_stop_gives_up_on_other_errors(caplog: pytest.LogCaptureFixture) -> None:
+    sandbox, mock = _make_sandbox()
+    mock.invoke.side_effect = RuntimeError("boom")
+    sandbox._kill_session("/tmp/.agentcore-sandbox-x.pid")
+    assert mock.invoke.call_count == 1
+    assert "Could not stop a cancelled command" in caplog.text
+
+
+def test_cancel_does_not_wait_for_a_held_stop(caplog: pytest.LogCaptureFixture) -> None:
+    """A busy session can hold the stop call; the cancel returns anyway."""
+    import threading
+
+    sandbox, _ = _make_sandbox()
+    release = threading.Event()
+    with (
+        patch.object(sandbox_module, "_STOP_WAIT_SECONDS", 0.05),
+        patch.object(
+            AgentCoreSandbox, "_kill_session", side_effect=lambda _: release.wait(5)
+        ),
+    ):
+
+        async def run() -> None:
+            await sandbox._stop_command("/tmp/.agentcore-sandbox-x.pid")
+            release.set()
+
+        asyncio.run(run())
+    assert "still running" in caplog.text

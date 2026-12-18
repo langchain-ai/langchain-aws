@@ -57,6 +57,17 @@ _TIMEOUT_EXIT_CODE = 124
 #: client's 300-second read timeout.
 DEFAULT_EXECUTE_TIMEOUT = 120
 
+#: Seconds a cancelled ``aexecute`` waits for its command to be stopped.
+_STOP_WAIT_SECONDS = 5
+
+#: Kills every process in the session whose ID is in the file. A command that
+#: is still being sent may not have written the file yet, so wait briefly.
+_STOP_COMMAND = (
+    "f={pid_file}; i=0; "
+    'while [ ! -s "$f" ] && [ $i -lt 20 ]; do sleep 0.1; i=$((i+1)); done; '
+    '[ -s "$f" ] && pkill -KILL -s "$(cat "$f")"; rm -f "$f"'
+)
+
 # Newer deepagents releases add methods and parameters to BaseSandbox. The
 # overrides below only forward to them when the installed version has them,
 # so the package keeps working on the minimum supported deepagents.
@@ -654,6 +665,23 @@ class AgentCoreSandbox(BaseSandbox):
             one, which Deep Agents treats as an unknown outcome rather than a
             success.
         """
+        return self._execute(command, timeout=timeout)
+
+    def _execute(
+        self,
+        command: str,
+        *,
+        timeout: int | None,
+        pid_file: str | None = None,
+    ) -> ExecuteResponse:
+        """Run ``command`` as :meth:`execute` does.
+
+        Args:
+            command: Shell command string to execute.
+            timeout: As in :meth:`execute`.
+            pid_file: Sandbox path to write the command's process session ID
+                to while it runs, so :meth:`aexecute` can stop it on a cancel.
+        """
         if timeout is None:
             timeout = self._default_timeout
         to_run = command
@@ -661,6 +689,10 @@ class AgentCoreSandbox(BaseSandbox):
             # ``sh`` rather than ``bash``: commands normally run under /bin/sh,
             # and ``bash -c`` would leave POSIX mode and change their behavior.
             to_run = f"timeout -k 5 {int(timeout)}s sh -c {shlex.quote(command)}"
+        if pid_file:
+            # Each executeCommand call is its own process session, led by
+            # this shell, so ``$$`` is also the session ID.
+            to_run = f"trap 'rm -f {pid_file}' EXIT; echo $$ > {pid_file}\n{to_run}"
         try:
             started = time.monotonic()
             response = self._invoke(method="executeCommand", params={"command": to_run})
@@ -1095,21 +1127,73 @@ class AgentCoreSandbox(BaseSandbox):
         """Async version of :meth:`execute`.
 
         Runs the sync method in a dedicated thread pool executor to avoid
-        blocking the default ``asyncio`` executor.
+        blocking the default ``asyncio`` executor. If the awaiting task is
+        cancelled, the command and every process it started are killed in the
+        sandbox, rather than left running after the caller has moved on. A
+        process that starts its own session with ``setsid`` is not stopped.
 
         Args:
             command: Shell command string to execute.
-            timeout: Unused. Accepted for interface compatibility.
+            timeout: As in :meth:`execute`.
 
         Returns:
             Response containing the command output, exit code, and truncation
             flag.
         """
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(
-            _AGENTCORE_EXECUTOR,
-            lambda: self.execute(command, timeout=timeout),
+        pid_file = f"/tmp/.agentcore-sandbox-{uuid.uuid4().hex}.pid"
+        call = _AGENTCORE_EXECUTOR.submit(
+            self._execute, command, timeout=timeout, pid_file=pid_file
         )
+        try:
+            return await asyncio.wrap_future(call)
+        except asyncio.CancelledError:
+            # Cancelling the future only stops a call that has not started.
+            if call.running():
+                await self._stop_command(pid_file)
+            raise
+
+    async def _stop_command(self, pid_file: str) -> None:
+        """Kill the process session recorded in ``pid_file``.
+
+        Runs on the default executor, since the sandbox executor can be full
+        of the very calls being cancelled. Waits at most
+        ``_STOP_WAIT_SECONDS``: a session runs a few commands at once and holds
+        later calls until one ends, so when it is busy the stop is left to
+        finish in the background.
+        """
+        stop = asyncio.ensure_future(asyncio.to_thread(self._kill_session, pid_file))
+        done, _ = await asyncio.wait({stop}, timeout=_STOP_WAIT_SECONDS)
+        if not done:
+            logger.warning(
+                "A cancelled command is still running; it will be stopped once "
+                "the session can take another call."
+            )
+
+    def _kill_session(self, pid_file: str) -> None:
+        """Run the stop command, retrying while the session is at capacity.
+
+        A session takes a limited number of calls at once, so when cancelled
+        commands fill it, the stop command waits for a slot. Each command that
+        is killed frees one.
+        """
+        params = {"command": _STOP_COMMAND.format(pid_file=pid_file)}
+        deadline = time.monotonic() + _STOP_WAIT_SECONDS
+        while True:
+            try:
+                self._invoke(method="executeCommand", params=params)
+                return
+            except ClientError as exc:
+                at_capacity = (
+                    exc.response.get("Error", {}).get("Code")
+                    == "ServiceQuotaExceededException"
+                )
+                if not at_capacity or time.monotonic() >= deadline:
+                    logger.warning("Could not stop a cancelled command.", exc_info=True)
+                    return
+            except Exception:
+                logger.warning("Could not stop a cancelled command.", exc_info=True)
+                return
+            time.sleep(0.2)
 
     async def aread(
         self,
