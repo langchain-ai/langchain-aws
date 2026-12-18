@@ -178,3 +178,55 @@ class TestCohereEmbeddings:
         assert len(result) == 2
         assert len(result[0]) == 3
         assert len(result[1]) == 3
+
+    @pytest.mark.parametrize("query", [False, True])
+    def test_cohere_requires_float_embeddings(self, query: bool) -> None:
+        """Typed response keys must not be mistaken for a list of vectors."""
+        client = Mock()
+        client.invoke_model.return_value = {
+            "body": Mock(
+                read=lambda: (
+                    '{"embeddings": {"int8": [[7, -3]], "uint8": [[135, 125]]}}'
+                )
+            )
+        }
+        embeddings = BedrockEmbeddings(
+            model_id="us.cohere.embed-v4:0",
+            model_kwargs={"embedding_types": ["int8", "uint8"]},
+            client=client,
+        )
+
+        with pytest.raises(ValueError, match="float"):
+            if query:
+                embeddings.embed_query("query")
+            else:
+                embeddings.embed_documents(["document"])
+
+    def test_cohere_prefers_float_among_requested_types(self) -> None:
+        """Keep returning floats when the response also includes int8 vectors."""
+        client = Mock()
+        client.invoke_model.return_value = {
+            "body": Mock(
+                read=lambda: (
+                    '{"embeddings": {"int8": [[7, -3]], "float": [[0.2, -0.1]]}}'
+                )
+            )
+        }
+        embeddings = BedrockEmbeddings(
+            model_id="us.cohere.embed-v4:0",
+            model_kwargs={"embedding_types": ["int8", "float"]},
+            client=client,
+        )
+
+        assert embeddings.embed_documents(["document"]) == [[0.2, -0.1]]
+        assert embeddings.embed_query("query") == [0.2, -0.1]
+
+    @pytest.mark.parametrize("body", ['{"embeddings": {"float": []}}', "{}"])
+    def test_cohere_rejects_empty_batch(self, body: str) -> None:
+        """Do not silently drop a document when the batch returns no vectors."""
+        client = Mock()
+        client.invoke_model.return_value = {"body": Mock(read=lambda: body)}
+        embeddings = BedrockEmbeddings(model_id="us.cohere.embed-v4:0", client=client)
+
+        with pytest.raises(ValueError, match="No embeddings"):
+            embeddings.embed_documents(["document"])

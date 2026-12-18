@@ -247,15 +247,7 @@ class BedrockEmbeddings(BaseModel, Embeddings):
                     **self._get_dimensions_params(),
                 }
             )
-            embeddings = response_body.get("embeddings")
-            if embeddings is None:
-                raise ValueError("No embeddings returned from model")
-            # Embed v3 and v4 schemas
-            if isinstance(embeddings, dict) and "float" in embeddings:
-                processed_embeddings = embeddings["float"]
-            else:
-                processed_embeddings = embeddings
-            return processed_embeddings[0]
+            return _cohere_embeddings(response_body)[0]
         elif self._is_nova_embed:
             single_embedding_params: Dict[str, Any] = {
                 "embeddingPurpose": "GENERIC_INDEX",
@@ -296,21 +288,14 @@ class BedrockEmbeddings(BaseModel, Embeddings):
         for text_batch in _batch_cohere_embedding_texts(
             texts, is_v4=self._is_cohere_v4
         ):
-            batch_embeddings = self._invoke_model(
+            response_body = self._invoke_model(
                 input_body={
                     "input_type": "search_document",
                     "texts": text_batch,
                     **self._get_dimensions_params(),
                 }
-            ).get("embeddings")
-            # Embed v3 and v4 schemas
-            if isinstance(batch_embeddings, dict) and "float" in batch_embeddings:
-                processed_embeddings = batch_embeddings["float"]
-            else:
-                processed_embeddings = batch_embeddings
-
-            if processed_embeddings is not None:
-                results += processed_embeddings
+            )
+            results.extend(_cohere_embeddings(response_body))
 
         return results
 
@@ -758,6 +743,18 @@ class BedrockEmbeddings(BaseModel, Embeddings):
     async def aembed_video(self, video: MediaInput) -> List[float]:
         """Asynchronously embed video content."""
         return await run_in_executor(None, self.embed_video, video)
+
+
+def _cohere_embeddings(response: Dict[str, Any]) -> List[List[float]]:
+    """Read a list of vectors or the float field of a typed Cohere response."""
+    embeddings = response.get("embeddings")
+    if isinstance(embeddings, dict):
+        if "float" not in embeddings:
+            raise ValueError("Include 'float' in embedding_types for Cohere embeddings")
+        embeddings = embeddings["float"]
+    if not embeddings:
+        raise ValueError("No embeddings returned from model")
+    return embeddings
 
 
 def _batch_cohere_embedding_texts(
