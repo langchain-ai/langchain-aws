@@ -1,6 +1,9 @@
 # type:ignore
 
+import asyncio
 import json
+import threading
+from collections.abc import Iterator
 from typing import AsyncGenerator, Dict, Optional
 from unittest.mock import MagicMock, patch
 
@@ -1365,6 +1368,54 @@ async def test_astream_request_format_error_points_to_converse() -> None:
             pass
 
     assert "ChatBedrockConverse" in exc_info.value.__notes__[0]
+
+
+@pytest.mark.asyncio
+async def test_astream_reads_body_off_event_loop() -> None:
+    loop_thread = threading.get_ident()
+
+    def events() -> Iterator[dict[str, dict[str, bytes]]]:
+        for event in MOCK_STREAMING_RESPONSE_ANTHROPIC:
+            assert threading.get_ident() != loop_thread
+            yield event
+
+    client = MagicMock()
+    client.invoke_model_with_response_stream.return_value = {"body": events()}
+    llm = BedrockLLM(client=client, model="anthropic.claude-v2", region="us-west-2")
+
+    assert [chunk async for chunk in llm.astream("Hello")] == ["Thank", " you."]
+
+
+@pytest.mark.asyncio
+async def test_astream_cancellation_waits_for_body_read() -> None:
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    release = threading.Event()
+    order: list[str] = []
+
+    def events() -> Iterator[dict[str, dict[str, bytes]]]:
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(timeout=5)
+        order.append("read")
+        yield from MOCK_STREAMING_RESPONSE_ANTHROPIC
+
+    body = MagicMock()
+    body.__iter__.return_value = events()
+    body.close.side_effect = lambda: order.append("close")
+    client = MagicMock()
+    client.invoke_model_with_response_stream.return_value = {"body": body}
+    llm = BedrockLLM(client=client, model="anthropic.claude-v2", region="us-west-2")
+
+    task = asyncio.ensure_future(anext(llm.astream("Hello")))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        task.cancel()
+        await asyncio.sleep(0)
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert order == ["read", "close"]
 
 
 @pytest.mark.asyncio
