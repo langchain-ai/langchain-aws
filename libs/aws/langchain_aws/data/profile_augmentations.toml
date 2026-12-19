@@ -424,6 +424,15 @@ pdf_tool_message = true
 image_tool_message = true
 tool_call_streaming = true
 
+[overrides."in.anthropic.claude-haiku-5-5"]
+reasoning_effort_levels = ["low", "medium", "high", "xhigh", "max"]
+reasoning_effort_default = "medium"
+mid_conversation_system_messages = true
+mid_conversation_tools = true
+pdf_tool_message = true
+image_tool_message = true
+tool_call_streaming = true
+
 [overrides."jp.anthropic.claude-haiku-5-5"]
 reasoning_effort_levels = ["low", "medium", "high", "xhigh", "max"]
 reasoning_effort_default = "medium"
