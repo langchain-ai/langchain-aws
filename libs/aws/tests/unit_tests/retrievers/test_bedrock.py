@@ -358,6 +358,61 @@ def test_retriever_no_retrieval_config_invoke_with_score(
                 ),
             ],
         ),
+        # audio type
+        (
+            [
+                {
+                    "content": {
+                        "audio": {
+                            "s3Uri": "s3://b/1.mp3",
+                            "transcription": "spoken text",
+                        },
+                        "type": "AUDIO",
+                    },
+                    "metadata": {"key": "value1"},
+                    "score": 1,
+                    "location": "testLocation",
+                },
+            ],
+            [
+                Document(
+                    page_content="spoken text",
+                    metadata={
+                        "score": 1,
+                        "location": "testLocation",
+                        "source_metadata": {"key": "value1"},
+                        "type": "AUDIO",
+                        "segment_uri": "s3://b/1.mp3",
+                    },
+                ),
+            ],
+        ),
+        # video type
+        (
+            [
+                {
+                    "content": {
+                        "video": {"s3Uri": "s3://b/1.mp4", "summary": "video summary"},
+                        "type": "VIDEO",
+                    },
+                    "metadata": {"key": "value1"},
+                    "score": 1,
+                    "location": "testLocation",
+                },
+            ],
+            [
+                Document(
+                    page_content="video summary",
+                    metadata={
+                        "score": 1,
+                        "location": "testLocation",
+                        "source_metadata": {"key": "value1"},
+                        "type": "VIDEO",
+                        "segment_uri": "s3://b/1.mp4",
+                    },
+                ),
+            ],
+        ),
     ],
 )
 def test_retriever_with_multi_modal_types_then_get_valid_documents(
@@ -392,6 +447,16 @@ def test_retriever_with_multi_modal_types_then_get_valid_documents(
             },
             '[{"columnName": "someName1", "columnValue": "someValue1"}, '
             '{"columnName": "someName2", "columnValue": "someValue2"}]',
+        ),
+        # audio type
+        (
+            {"content": {"audio": {"transcription": "spoken text"}, "type": "AUDIO"}},
+            "spoken text",
+        ),
+        # video type
+        (
+            {"content": {"video": {"summary": "video summary"}, "type": "VIDEO"}},
+            "video summary",
         ),
         # VALID INPUTS w/ metadata
         # no type
@@ -446,6 +511,12 @@ def test_retriever_with_multi_modal_types_then_get_valid_documents(
         ({"content": {"byteContent": None, "type": "IMAGE"}}, None),
         # row type
         ({"content": {"row": None, "type": "ROW"}}, "[]"),
+        # audio type, no transcription
+        ({"content": {"audio": {"s3Uri": "s3://b/1.mp3"}, "type": "AUDIO"}}, None),
+        ({"content": {"audio": None, "type": "AUDIO"}}, None),
+        # video type, no summary
+        ({"content": {"video": {"s3Uri": "s3://b/1.mp4"}, "type": "VIDEO"}}, None),
+        ({"content": {"video": None, "type": "VIDEO"}}, None),
         # WRONG CONTENT
         # text
         ({"content": {"text": "result", "type": "IMAGE"}}, None),
