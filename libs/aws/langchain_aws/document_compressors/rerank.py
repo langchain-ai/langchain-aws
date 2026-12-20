@@ -85,6 +85,7 @@ class BedrockRerank(BaseDocumentCompressor):
     model_config = ConfigDict(
         extra="forbid",
         arbitrary_types_allowed=True,
+        populate_by_name=True,
     )
 
     @model_validator(mode="before")
@@ -98,7 +99,7 @@ class BedrockRerank(BaseDocumentCompressor):
                 aws_access_key_id=values.get("aws_access_key_id"),
                 aws_secret_access_key=values.get("aws_secret_access_key"),
                 aws_session_token=values.get("aws_session_token"),
-                endpoint_url=values.get("endpoint_url"),
+                endpoint_url=values.get("base_url") or values.get("endpoint_url"),
                 config=values.get("config"),
                 service_name="bedrock-agent-runtime",
             )
