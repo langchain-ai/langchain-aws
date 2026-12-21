@@ -418,6 +418,7 @@ def test_anthropic_thinking_bind_tools_tool_choice(thinking_model: str) -> None:
     [
         "anthropic.claude-sonnet-4-6-20250929-v1:0",
         "anthropic.claude-opus-4-6-20250514-v1:0",
+        "global.anthropic.claude-haiku-5-5",
     ],
 )
 def test_anthropic_adaptive_thinking_bind_tools_tool_choice(
