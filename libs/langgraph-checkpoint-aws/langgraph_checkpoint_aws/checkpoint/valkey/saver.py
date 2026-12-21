@@ -441,7 +441,8 @@ class ValkeySaver(BaseValkeySaver):
             if self.ttl:
                 pipe.expire(checkpoint_key, int(self.ttl))
 
-            # Add to thread checkpoint list (most recent first)
+            # Add to thread checkpoint list (most recent first), deduplicating retries
+            pipe.lrem(thread_key, 0, checkpoint_id)
             pipe.lpush(thread_key, checkpoint_id)
             if self.ttl:
                 pipe.expire(thread_key, int(self.ttl))
