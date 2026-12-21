@@ -82,8 +82,11 @@ class LineIterator:
             try:
                 chunk = next(self.byte_iterator)
             except StopIteration:
-                if self.read_pos < self.buffer.getbuffer().nbytes:
-                    continue
+                # A final record may not end with a newline. Once the stream
+                # ends, no more payloads can extend this line.
+                if line:
+                    self.read_pos += len(line)
+                    return line
                 raise
             if "PayloadPart" not in chunk:
                 # Unknown Event Type
