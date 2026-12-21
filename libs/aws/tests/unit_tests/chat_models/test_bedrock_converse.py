@@ -3857,6 +3857,109 @@ def test__messages_to_bedrock_explicit_names_are_unchanged() -> None:
     assert names[2] == f"{names[1]}-2"
 
 
+def _named_file_block(name: str = "report") -> Dict[str, Any]:
+    return {**_unnamed_file_block(), "name": name}
+
+
+@pytest.mark.parametrize(
+    "messages",
+    [
+        pytest.param(
+            [HumanMessage(content=[_named_file_block(), _named_file_block()])],
+            id="same message",
+        ),
+        pytest.param(
+            [
+                HumanMessage(content=[_named_file_block()]),
+                AIMessage(content="Done."),
+                HumanMessage(content=[_named_file_block()]),
+            ],
+            id="later turn",
+        ),
+        pytest.param(
+            [
+                HumanMessage(content="Read both."),
+                _TWO_READS,
+                ToolMessage(content=[_named_file_block()], tool_call_id="call_a"),
+                ToolMessage(content=[_named_file_block()], tool_call_id="call_b"),
+            ],
+            id="tool messages",
+        ),
+        pytest.param(
+            [
+                HumanMessage(
+                    content=[
+                        {
+                            "document": {
+                                "format": "pdf",
+                                "name": "report",
+                                "source": {"bytes": b"%PDF-1.4"},
+                            }
+                        }
+                    ]
+                ),
+                AIMessage(content="Done."),
+                HumanMessage(content=[_named_file_block()]),
+            ],
+            id="bedrock document block",
+        ),
+    ],
+)
+def test__messages_to_bedrock_repeated_explicit_name_gets_unique_names(
+    messages: List[BaseMessage],
+) -> None:
+    names = _serialized_document_names(messages)
+
+    assert names == ["report", "report-2"]
+    assert _serialized_document_names(messages) == names
+
+
+def test__messages_to_bedrock_numbered_name_skips_one_already_taken() -> None:
+    messages: List[BaseMessage] = [
+        HumanMessage(
+            content=[
+                _named_file_block("report-2"),
+                _named_file_block(),
+                _named_file_block(),
+            ]
+        )
+    ]
+
+    assert _serialized_document_names(messages) == ["report-2", "report", "report-3"]
+
+
+def test__messages_to_bedrock_renaming_leaves_the_input_blocks_alone() -> None:
+    document = {"format": "pdf", "name": "report", "source": {"bytes": b"%PDF"}}
+    messages: List[BaseMessage] = [
+        HumanMessage(content=[{"document": document}, {"document": document}])
+    ]
+
+    assert _serialized_document_names(messages) == ["report", "report-2"]
+    assert document["name"] == "report"
+
+
+@pytest.mark.parametrize(
+    ("filenames", "expected"),
+    [
+        (["report.txt"], ["report-txt"]),
+        (["report.txt", "report.txt"], ["report-txt", "report-txt-2"]),
+        (["report-txt", "report.txt"], ["report-txt", "report-txt-2"]),
+        (["q3_report  v2.txt"], ["q3_report v2-txt"]),
+        (["(draft) [v2]"], ["(draft) [v2]"]),
+        (["..."], ["-"]),
+        (["  "], ["_"]),
+    ],
+)
+def test__messages_to_bedrock_document_names_are_made_valid(
+    filenames: List[str], expected: List[str]
+) -> None:
+    messages: List[BaseMessage] = [
+        HumanMessage(content=[_named_file_block(name) for name in filenames])
+    ]
+
+    assert _serialized_document_names(messages) == expected
+
+
 def test__lc_content_to_bedrock_text_mime_type_image_still_rejected() -> None:
     with pytest.raises(ValueError, match="Unsupported MIME type"):
         _lc_content_to_bedrock(
