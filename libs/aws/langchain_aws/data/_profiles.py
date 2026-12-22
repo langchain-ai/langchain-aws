@@ -19,7 +19,7 @@ _PROFILES: dict[str, dict[str, Any]] = {
     "amazon.nova-2-lite-v1:0": {
         "name": "Nova 2 Lite",
         "release_date": "2025-12-02",
-        "last_updated": "2025-12-01",
+        "last_updated": "2025-12-02",
         "open_weights": False,
         "max_input_tokens": 1000000,
         "max_output_tokens": 65535,
@@ -43,19 +43,6 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "attachment": True,
         "temperature": True,
         "image_tool_message": True,
-        "cache": {
-            "implicit": True,
-            "explicit": {
-                "ttl": [
-                    "5m",
-                ],
-                "max_breakpoints": 4,
-                "targets": [
-                    "system",
-                    "messages",
-                ],
-            },
-        },
     },
     "amazon.nova-lite-v1:0": {
         "name": "Nova Lite",
@@ -75,6 +62,7 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "video_outputs": False,
         "reasoning_output": False,
         "tool_calling": True,
+        "structured_output": False,
         "attachment": True,
         "temperature": True,
         "image_tool_message": True,
@@ -109,6 +97,7 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "video_outputs": False,
         "reasoning_output": False,
         "tool_calling": True,
+        "structured_output": False,
         "attachment": False,
         "temperature": True,
         "cache": {
@@ -143,6 +132,7 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "video_outputs": False,
         "reasoning_output": False,
         "tool_calling": True,
+        "structured_output": False,
         "attachment": True,
         "temperature": True,
         "image_tool_message": True,
@@ -245,21 +235,6 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "image_tool_message": True,
         "tool_call_streaming": True,
         "tool_choice": False,
-        "cache": {
-            "explicit": {
-                "ttl": [
-                    "5m",
-                    "1h",
-                ],
-                "max_breakpoints": 4,
-                "targets": [
-                    "tools",
-                    "system",
-                    "messages",
-                ],
-                "min_tokens": 512,
-            },
-        },
     },
     "anthropic.claude-fable-5-2": {
         "name": "Claude Fable 5.2",
@@ -296,21 +271,6 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "image_tool_message": True,
         "tool_call_streaming": True,
         "tool_choice": False,
-        "cache": {
-            "explicit": {
-                "ttl": [
-                    "5m",
-                    "1h",
-                ],
-                "max_breakpoints": 4,
-                "targets": [
-                    "tools",
-                    "system",
-                    "messages",
-                ],
-                "min_tokens": 512,
-            },
-        },
     },
     "anthropic.claude-haiku-4-5-20251001-v1:0": {
         "name": "Claude Haiku 4.5",
@@ -336,21 +296,6 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
-        "cache": {
-            "explicit": {
-                "ttl": [
-                    "5m",
-                    "1h",
-                ],
-                "max_breakpoints": 4,
-                "targets": [
-                    "tools",
-                    "system",
-                    "messages",
-                ],
-                "min_tokens": 4096,
-            },
-        },
     },
     "anthropic.claude-haiku-5-5": {
         "name": "Claude Haiku 5.5",
@@ -426,20 +371,6 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
-        "cache": {
-            "explicit": {
-                "ttl": [
-                    "5m",
-                ],
-                "max_breakpoints": 4,
-                "targets": [
-                    "tools",
-                    "system",
-                    "messages",
-                ],
-                "min_tokens": 1024,
-            },
-        },
     },
     "anthropic.claude-opus-4-5-20251101-v1:0": {
         "name": "Claude Opus 4.5",
@@ -472,21 +403,6 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
-        "cache": {
-            "explicit": {
-                "ttl": [
-                    "5m",
-                    "1h",
-                ],
-                "max_breakpoints": 4,
-                "targets": [
-                    "tools",
-                    "system",
-                    "messages",
-                ],
-                "min_tokens": 4096,
-            },
-        },
     },
     "anthropic.claude-opus-4-6-v1": {
         "name": "Claude Opus 4.6",
@@ -759,21 +675,6 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "pdf_tool_message": True,
         "image_tool_message": True,
         "tool_call_streaming": True,
-        "cache": {
-            "explicit": {
-                "ttl": [
-                    "5m",
-                    "1h",
-                ],
-                "max_breakpoints": 4,
-                "targets": [
-                    "tools",
-                    "system",
-                    "messages",
-                ],
-                "min_tokens": 1024,
-            },
-        },
     },
     "anthropic.claude-sonnet-4-6": {
         "name": "Claude Sonnet 4.6",
@@ -1758,7 +1659,7 @@ _PROFILES: dict[str, dict[str, Any]] = {
     "eu.amazon.nova-2-lite-v1:0": {
         "name": "Nova 2 Lite (EU)",
         "release_date": "2025-12-02",
-        "last_updated": "2025-12-01",
+        "last_updated": "2025-12-02",
         "open_weights": False,
         "max_input_tokens": 1000000,
         "max_output_tokens": 65535,
@@ -2521,17 +2422,19 @@ _PROFILES: dict[str, dict[str, Any]] = {
                 "ttl": [
                     "30m",
                 ],
+                "max_breakpoints": 4,
                 "targets": [
                     "system",
                     "messages",
                 ],
+                "min_tokens": 1024,
             },
         },
     },
     "global.amazon.nova-2-lite-v1:0": {
         "name": "Nova 2 Lite (Global)",
         "release_date": "2025-12-02",
-        "last_updated": "2025-12-01",
+        "last_updated": "2025-12-02",
         "open_weights": False,
         "max_input_tokens": 1000000,
         "max_output_tokens": 65535,
@@ -3980,6 +3883,9 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "structured_output": True,
         "attachment": True,
         "temperature": True,
+        "cache": {
+            "implicit": True,
+        },
     },
     "google.gemma-4-31b": {
         "name": "Gemma 4 31B IT",
@@ -4005,6 +3911,9 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "structured_output": True,
         "attachment": True,
         "temperature": True,
+        "cache": {
+            "implicit": True,
+        },
     },
     "google.gemma-4-e2b": {
         "name": "Gemma 4 E2B IT",
@@ -4030,6 +3939,9 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "structured_output": True,
         "attachment": True,
         "temperature": True,
+        "cache": {
+            "implicit": True,
+        },
     },
     "in.anthropic.claude-haiku-4-5-20251001-v1:0": {
         "name": "Claude Haiku 4.5 (India)",
@@ -4358,7 +4270,7 @@ _PROFILES: dict[str, dict[str, Any]] = {
     "jp.amazon.nova-2-lite-v1:0": {
         "name": "Nova 2 Lite (JP)",
         "release_date": "2025-12-02",
-        "last_updated": "2025-12-01",
+        "last_updated": "2025-12-02",
         "open_weights": False,
         "max_input_tokens": 1000000,
         "max_output_tokens": 65535,
@@ -6282,17 +6194,19 @@ _PROFILES: dict[str, dict[str, Any]] = {
                 "ttl": [
                     "30m",
                 ],
+                "max_breakpoints": 4,
                 "targets": [
                     "system",
                     "messages",
                 ],
+                "min_tokens": 1024,
             },
         },
     },
     "us.amazon.nova-2-lite-v1:0": {
         "name": "Nova 2 Lite (US)",
         "release_date": "2025-12-02",
-        "last_updated": "2025-12-01",
+        "last_updated": "2025-12-02",
         "open_weights": False,
         "max_input_tokens": 1000000,
         "max_output_tokens": 65535,
