@@ -1645,8 +1645,8 @@ class ChatBedrockConverse(BaseChatModel):
         base_model = self._get_base_model()
         if "claude" in base_model and thinking_forced_tool_use_unsupported(base_model):
             additional_context = (
-                "For Claude 3/4 models, you can also support forced tool use "
-                "by disabling `thinking`."
+                "For Claude 3/4 and Haiku 5 models, you can also support forced "
+                "tool use by disabling `thinking`."
             )
             admonition = f"{admonition} {additional_context}"
         if "deepseek.v3" in base_model:

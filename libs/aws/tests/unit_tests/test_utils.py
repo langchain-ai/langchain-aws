@@ -491,6 +491,8 @@ def test_count_tokens_api_supported_for_model(
         ("anthropic.claude-opus-4-6-v1", True),
         ("global.anthropic.claude-opus-4-7", True),
         ("us.anthropic.claude-haiku-4-5-20251001-v1:0", True),
+        ("us.anthropic.claude-haiku-5-5", True),
+        ("global.anthropic.claude-haiku-5-5", True),
         ("global.anthropic.claude-opus-4-8", False),
         ("us.anthropic.claude-sonnet-5", False),
         ("global.anthropic.claude-opus-5", False),
