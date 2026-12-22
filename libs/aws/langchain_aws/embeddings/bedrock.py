@@ -230,7 +230,10 @@ class BedrockEmbeddings(BaseModel, Embeddings):
         return self
 
     def _embedding_func(
-        self, text: str, input_type: str = "search_document"
+        self,
+        text: str,
+        input_type: str = "search_document",
+        embedding_purpose: str = "GENERIC_INDEX",
     ) -> List[float]:
         """Call out to Bedrock embedding endpoint with a single text."""
         # replace newlines, which can negatively affect performance.
@@ -258,7 +261,7 @@ class BedrockEmbeddings(BaseModel, Embeddings):
             return processed_embeddings[0]
         elif self._is_nova_embed:
             single_embedding_params: Dict[str, Any] = {
-                "embeddingPurpose": "GENERIC_INDEX",
+                "embeddingPurpose": embedding_purpose,
                 "text": {
                     "truncationMode": "END",
                     "value": text,
@@ -608,6 +611,11 @@ class BedrockEmbeddings(BaseModel, Embeddings):
         """
         if self._inferred_provider == "cohere":
             embedding = self._embedding_func(text, input_type="search_query")
+        elif self._is_nova_embed:
+            # Nova uses GENERIC_INDEX for indexing and *_RETRIEVAL for queries
+            embedding = self._embedding_func(
+                text, embedding_purpose="GENERIC_RETRIEVAL"
+            )
         else:
             embedding = self._embedding_func(text)
 
