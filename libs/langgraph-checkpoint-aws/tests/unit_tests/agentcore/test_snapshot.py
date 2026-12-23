@@ -5,7 +5,7 @@ import json
 from collections import defaultdict
 from collections.abc import Iterator
 from copy import deepcopy
-from typing import Any
+from typing import Annotated, Any, Literal, TypedDict
 from unittest.mock import patch
 
 import pytest
@@ -1061,3 +1061,66 @@ def test_chunk_timestamps_precede_the_commit_and_are_deterministic(
     retried = [params for op, params in service.calls if op == "CreateEvent"]
     assert [p["clientToken"] for p in retried] == [p["clientToken"] for p in creates]
     assert [p["eventTimestamp"] for p in retried] == stamps
+
+
+@pytest.mark.parametrize("checkpoint_format", ["legacy", "snapshot"])
+def test_pending_writes_follow_task_order(
+    service: EventService, checkpoint_format: Literal["legacy", "snapshot"]
+) -> None:
+    saver = AgentCoreMemorySaver(MEMORY_ID, checkpoint_format=checkpoint_format)
+    state = checkpoint(1)
+    saved = saver.put(config(), state, metadata(1), state["channel_versions"])
+    # Neither the storage order nor its reverse matches the expected order.
+    saver.put_writes(saved, [("items", "b1"), ("items", "b2")], "task-1", "path-b")
+    saver.put_writes(saved, [("items", "a3")], "task-3", "path-a")
+    saver.put_writes(saved, [("items", "input")], "task-9")
+    saver.put_writes(saved, [("items", "a2"), ("items", "a1")], "task-2", "path-a")
+
+    expected = [
+        ("task-9", "items", "input"),
+        ("task-2", "items", "a2"),
+        ("task-2", "items", "a1"),
+        ("task-3", "items", "a3"),
+        ("task-1", "items", "b1"),
+        ("task-1", "items", "b2"),
+    ]
+    result = saver.get_tuple(config())
+    assert result is not None
+    assert result.pending_writes == expected
+    assert [item.pending_writes for item in saver.list(config())] == [expected]
+
+
+def append_items(state: list[str], writes: Any) -> list[str]:
+    return [*state, *(item for write in writes for item in write)]
+
+
+@pytest.mark.parametrize("durability", ["sync", "exit"])
+@pytest.mark.parametrize("checkpoint_format", ["legacy", "snapshot"])
+def test_delta_channel_state_matches_live_execution(
+    service: EventService,
+    checkpoint_format: Literal["legacy", "snapshot"],
+    durability: Literal["sync", "exit"],
+) -> None:
+    # The minimum supported langgraph release predates DeltaChannel.
+    delta = pytest.importorskip("langgraph.channels.delta")
+    channel = delta.DeltaChannel(append_items)
+    # The functional form avoids postponed annotations, which cannot see `channel`.
+    State = TypedDict("State", {"items": Annotated[list[str], channel]})  # noqa: UP013
+    builder = StateGraph(State)
+    builder.add_node("b", lambda state: {"items": ["b"]})
+    builder.add_node("a", lambda state: {"items": ["a"]})
+    builder.add_node("last", lambda state: {"items": ["last"]})
+    builder.add_edge(START, "b")
+    builder.add_edge(START, "a")
+    builder.add_edge(["a", "b"], "last")
+    builder.add_edge("last", END)
+    graph = builder.compile(
+        checkpointer=AgentCoreMemorySaver(
+            MEMORY_ID, checkpoint_format=checkpoint_format
+        )
+    )
+
+    live = graph.invoke({"items": ["u"]}, config(), durability=durability)
+
+    assert live["items"] == ["u", "a", "b", "last"]
+    assert graph.get_state(config()).values == live
