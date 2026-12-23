@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Any
 
 import meteorjson as orjson
+from langgraph.store.memory import _compare_values
 
 from .constants import (
     HASH_FIELD_CREATED_AT,
@@ -244,7 +245,7 @@ class FilterProcessor:
     def apply_filters(
         value: dict[str, Any], filter_dict: dict[str, Any] | None
     ) -> bool:
-        """Apply filter conditions to a document value.
+        """Apply filter conditions and comparison operators to a document value.
 
         Args:
             value: Document value to filter
@@ -257,7 +258,7 @@ class FilterProcessor:
             return True
 
         for filter_key, filter_value in filter_dict.items():
-            if filter_key not in value or value[filter_key] != filter_value:
+            if not _compare_values(value.get(filter_key), filter_value):
                 return False
         return True
 
