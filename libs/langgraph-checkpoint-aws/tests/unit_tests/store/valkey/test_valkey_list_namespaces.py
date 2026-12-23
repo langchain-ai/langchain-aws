@@ -3,7 +3,7 @@
 import pytest
 
 pytest.importorskip("valkey")
-pytest.importorskip("orjson")
+pytest.importorskip("meteorjson")
 fakeredis = pytest.importorskip("fakeredis")
 
 from langgraph.store.base import MatchCondition  # noqa: E402
