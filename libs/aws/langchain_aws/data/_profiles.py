@@ -3035,6 +3035,13 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "structured_output": True,
         "attachment": True,
         "temperature": False,
+        "reasoning_effort_default": "medium",
+        "mid_conversation_system_messages": True,
+        "mid_conversation_tools": True,
+        "pdf_tool_message": True,
+        "image_tool_message": True,
+        "tool_call_streaming": True,
+        "tool_choice": False,
         "cache": {
             "explicit": {
                 "ttl": [
@@ -3268,6 +3275,13 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "structured_output": True,
         "attachment": True,
         "temperature": False,
+        "reasoning_effort_default": "medium",
+        "mid_conversation_system_messages": True,
+        "mid_conversation_tools": True,
+        "pdf_tool_message": True,
+        "image_tool_message": True,
+        "tool_call_streaming": True,
+        "tool_choice": False,
         "cache": {
             "explicit": {
                 "ttl": [
@@ -4251,6 +4265,13 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "structured_output": True,
         "attachment": True,
         "temperature": False,
+        "reasoning_effort_default": "medium",
+        "mid_conversation_system_messages": True,
+        "mid_conversation_tools": True,
+        "pdf_tool_message": True,
+        "image_tool_message": True,
+        "tool_call_streaming": True,
+        "tool_choice": False,
         "cache": {
             "explicit": {
                 "ttl": [
@@ -7087,6 +7108,13 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "structured_output": True,
         "attachment": True,
         "temperature": False,
+        "reasoning_effort_default": "medium",
+        "mid_conversation_system_messages": True,
+        "mid_conversation_tools": True,
+        "pdf_tool_message": True,
+        "image_tool_message": True,
+        "tool_call_streaming": True,
+        "tool_choice": False,
         "cache": {
             "explicit": {
                 "ttl": [
@@ -7320,6 +7348,13 @@ _PROFILES: dict[str, dict[str, Any]] = {
         "structured_output": True,
         "attachment": True,
         "temperature": False,
+        "reasoning_effort_default": "medium",
+        "mid_conversation_system_messages": True,
+        "mid_conversation_tools": True,
+        "pdf_tool_message": True,
+        "image_tool_message": True,
+        "tool_call_streaming": True,
+        "tool_choice": False,
         "cache": {
             "explicit": {
                 "ttl": [
