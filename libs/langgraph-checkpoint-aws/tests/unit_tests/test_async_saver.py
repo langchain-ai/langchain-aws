@@ -665,41 +665,6 @@ class TestAsyncBedrockSessionSaver:
         )
 
     @pytest.mark.asyncio
-    async def test_aput_writes_skip_existing_writes(
-        self,
-        session_saver,
-        runnable_config,
-        sample_checkpoint,
-        sample_checkpoint_metadata,
-        sample_session_pending_write,
-    ):
-        # Arrange
-        task_id = "test_task_id"
-        task_path = "test_task_path"
-        writes = [("__pregel_pull", "__start__")]
-        runnable_config["configurable"]["checkpoint_id"] = "test_checkpoint_id"
-
-        session_saver._create_session_invocation = AsyncMock()
-        session_saver._save_invocation_step = AsyncMock()
-
-        sample_session_pending_write.task_id = task_id
-        sample_session_pending_write.write_idx = 0
-
-        session_saver._get_checkpoint_pending_writes = AsyncMock(
-            return_value=[sample_session_pending_write]
-        )
-
-        # Act
-        await session_saver.aput_writes(runnable_config, writes, task_id, task_path)
-
-        # Assert
-        session_saver._create_session_invocation.assert_called_once_with(
-            runnable_config["configurable"]["thread_id"],
-            "ea473b95-7b9c-fe52-df2c-3a7353d3148b",
-        )
-        session_saver._save_invocation_step.assert_not_called()
-
-    @pytest.mark.asyncio
     async def test_aput_writes_override_existing_writes(
         self,
         session_saver,
@@ -738,6 +703,48 @@ class TestAsyncBedrockSessionSaver:
             None,
             ANY,
         )
+
+    @pytest.mark.asyncio
+    async def test_put_writes_keeps_writes_of_other_tasks(
+        self, mock_boto_client_with_steps, session_saver, runnable_config
+    ):
+        runnable_config["configurable"]["checkpoint_id"] = "test_checkpoint_id"
+
+        await session_saver.aput_writes(
+            runnable_config, [("__error__", "boom")], "task2"
+        )
+        await session_saver.aput_writes(runnable_config, [("a", 1), ("b", 2)], "task1")
+        await session_saver.aput_writes(
+            runnable_config, [("__error__", "bang")], "task2"
+        )
+
+        pending_writes = await session_saver._get_checkpoint_pending_writes(
+            "test_thread_id", "test_namespace", "test_checkpoint_id"
+        )
+        assert [(w.task_id, w.channel, w.value) for w in pending_writes] == [
+            ("task1", "a", 1),
+            ("task1", "b", 2),
+            ("task2", "__error__", "bang"),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_put_writes_partly_repeated(
+        self, mock_boto_client_with_steps, session_saver, runnable_config
+    ):
+        runnable_config["configurable"]["checkpoint_id"] = "test_checkpoint_id"
+
+        await session_saver.aput_writes(runnable_config, [("a", "one")], "task1")
+        await session_saver.aput_writes(
+            runnable_config, [("a", "again"), ("b", "two")], "task1"
+        )
+
+        pending_writes = await session_saver._get_checkpoint_pending_writes(
+            "test_thread_id", "test_namespace", "test_checkpoint_id"
+        )
+        assert [(w.channel, w.value) for w in pending_writes] == [
+            ("a", "one"),
+            ("b", "two"),
+        ]
 
     @pytest.mark.asyncio
     @patch(

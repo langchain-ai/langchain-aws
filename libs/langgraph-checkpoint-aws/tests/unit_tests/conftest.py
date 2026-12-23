@@ -280,3 +280,47 @@ def sample_checkpoint_metadata(sample_timestamp):
 def memory_saver():
     """In-memory checkpoint saver for unit testing DeferredCheckpointSaver."""
     return MemorySaver()
+
+
+@pytest.fixture
+def mock_boto_client_with_steps(mock_boto_client):
+    """Client that stores invocation steps and lists them newest first, one per page."""
+    steps: list[dict] = []
+
+    def put_invocation_step(**kwargs):
+        step_id = str(uuid4())
+        steps.insert(
+            0,
+            {
+                "sessionId": kwargs["sessionIdentifier"],
+                "invocationId": kwargs["invocationIdentifier"],
+                "invocationStepId": step_id,
+                "invocationStepTime": kwargs["invocationStepTime"],
+                "payload": kwargs["payload"],
+            },
+        )
+        return {"invocationStepId": step_id}
+
+    def list_invocation_steps(**kwargs):
+        start = int(kwargs.get("nextToken", 0))
+        more = start + 1 < len(steps)
+        return {
+            "invocationStepSummaries": steps[start : start + 1],
+            "nextToken": str(start + 1) if more else None,
+        }
+
+    def get_invocation_step(**kwargs):
+        step_id = kwargs["invocationStepId"]
+        return {
+            "invocationStep": next(s for s in steps if s["invocationStepId"] == step_id)
+        }
+
+    mock_boto_client.create_invocation.side_effect = lambda **kwargs: {
+        "sessionId": kwargs["sessionIdentifier"],
+        "invocationId": kwargs["invocationId"],
+        "createdAt": datetime.datetime.now(datetime.UTC),
+    }
+    mock_boto_client.put_invocation_step.side_effect = put_invocation_step
+    mock_boto_client.list_invocation_steps.side_effect = list_invocation_steps
+    mock_boto_client.get_invocation_step.side_effect = get_invocation_step
+    return mock_boto_client
