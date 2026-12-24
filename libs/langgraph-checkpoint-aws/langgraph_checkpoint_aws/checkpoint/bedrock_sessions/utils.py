@@ -26,6 +26,7 @@ from langgraph_checkpoint_aws._version import SDK_USER_AGENT
 from .constants import CHECKPOINT_PREFIX, WRITES_PREFIX
 from .models import (
     BedrockSessionContentBlock,
+    InvocationStep,
     SessionCheckpoint,
     SessionPendingWrite,
 )
@@ -346,22 +347,49 @@ def process_writes_invocation_content_blocks(
     ]
 
 
+def merge_pending_writes(
+    steps: Sequence[InvocationStep], serializer: SerializerProtocol
+) -> list[SessionPendingWrite]:
+    """Merge the writes stored across the invocation steps of one checkpoint.
+
+    A write repeated for the same task and index keeps its first value, except for
+    special channels (negative index, e.g. errors and interrupts), where the latest
+    value wins.
+
+    Args:
+        steps: Invocation steps holding the writes, in listing order (newest first)
+        serializer: Serializer instance for value deserialization
+
+    Returns:
+        List of SessionPendingWrite objects sorted by task path, task and index, the
+        order LangGraph applies them in
+
+    """
+    merged: dict[tuple[str, int], SessionPendingWrite] = {}
+    for step in reversed(steps):
+        for write in process_writes_invocation_content_blocks(
+            step.payload.content_blocks or [], serializer
+        ):
+            key = (write.task_id, write.write_idx)
+            if write.write_idx < 0 or key not in merged:
+                merged[key] = write
+    return sorted(merged.values(), key=lambda w: (w.task_path, w.task_id, w.write_idx))
+
+
 def process_write_operations(
     writes: Sequence[tuple[str, Any]],
     task_id: str,
-    pending_writes: list[SessionPendingWrite],
     thread_id: str,
     checkpoint_ns: str,
     checkpoint_id: str,
     task_path: str,
     serializer,
-) -> tuple[list[BedrockSessionContentBlock], bool]:
+) -> list[BedrockSessionContentBlock]:
     """Process write operations and generate content blocks.
 
     Args:
         writes: List of (channel, value) tuples to process
         task_id: Task identifier
-        pending_writes: Current pending writes
         thread_id: Thread identifier
         checkpoint_ns: Checkpoint namespace
         checkpoint_id: Checkpoint identifier
@@ -369,43 +397,30 @@ def process_write_operations(
         serializer: Serializer instance for value serialization
 
     Returns:
-        Tuple of (list of content blocks, boolean indicating if new writes were created)
+        List of content blocks
 
     """
     content_blocks = []
-    new_writes = False
-
-    # Convert current writes to dict for faster lookup
-    current_writes_dict = {
-        (write.task_id, write.write_idx): write for write in pending_writes
-    }
 
     for idx, (channel, value) in enumerate(writes):
         write_idx: int = WRITES_IDX_MAP.get(channel, idx)
-        inner_key: tuple[str, int] = (task_id, write_idx)
-
-        # Skip if write already exists and has valid index
-        if write_idx >= 0 and current_writes_dict and inner_key in current_writes_dict:
-            pending_write = current_writes_dict[inner_key]
-        else:
-            new_writes = True
-            pending_write = SessionPendingWrite(
-                step_type=WRITES_PREFIX,
-                thread_id=thread_id,
-                checkpoint_ns=checkpoint_ns,
-                checkpoint_id=checkpoint_id,
-                task_id=task_id,
-                task_path=task_path,
-                write_idx=write_idx,
-                channel=channel,
-                value=serialize_to_base64(serializer, value),
-            )
+        pending_write = SessionPendingWrite(
+            step_type=WRITES_PREFIX,
+            thread_id=thread_id,
+            checkpoint_ns=checkpoint_ns,
+            checkpoint_id=checkpoint_id,
+            task_id=task_id,
+            task_path=task_path,
+            write_idx=write_idx,
+            channel=channel,
+            value=serialize_to_base64(serializer, value),
+        )
 
         content_blocks.append(
             BedrockSessionContentBlock(text=pending_write.model_dump_json())
         )
 
-    return content_blocks, new_writes
+    return content_blocks
 
 
 def process_aws_client_args(
