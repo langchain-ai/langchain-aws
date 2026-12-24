@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Coroutine, Generator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from langgraph.cache.base import BaseCache, FullKey, Namespace, ValueT
 from langgraph.checkpoint.serde.base import SerializerProtocol
@@ -33,6 +34,24 @@ DEFAULT_PREFIX = "langgraph:cache:"
 MAX_SET_BATCH_SIZE = 100
 DEFAULT_POOL_TIMEOUT = 30.0
 ENCODING_SEPARATOR = b":"
+
+_T = TypeVar("_T")
+
+
+def _run_sync(coro: Coroutine[Any, Any, _T]) -> _T:
+    """Run a coroutine to completion from synchronous code.
+
+    ``asyncio.run`` refuses to start when the calling thread already has a
+    running event loop, which is the case in Jupyter or when a sync
+    ``graph.invoke`` is called from async code. In that case, run the
+    coroutine on its own event loop in a worker thread instead.
+    """
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        return executor.submit(asyncio.run, coro).result()
 
 
 class ValkeyCache(BaseCache[ValueT]):
@@ -249,7 +268,7 @@ class ValkeyCache(BaseCache[ValueT]):
 
     def get(self, keys: Sequence[FullKey]) -> dict[FullKey, ValueT]:
         """Get the cached values for the given keys."""
-        return asyncio.run(self.aget(keys))
+        return _run_sync(self.aget(keys))
 
     async def aget(self, keys: Sequence[FullKey]) -> dict[FullKey, ValueT]:
         """Asynchronously get the cached values for the given keys.
@@ -330,7 +349,7 @@ class ValkeyCache(BaseCache[ValueT]):
 
     def set(self, pairs: Mapping[FullKey, tuple[ValueT, int | None]]) -> None:
         """Set the cached values for the given keys and TTLs."""
-        asyncio.run(self.aset(pairs))
+        _run_sync(self.aset(pairs))
 
     async def aset(self, pairs: Mapping[FullKey, tuple[ValueT, int | None]]) -> None:
         """Asynchronously set the cached values for the given keys and TTLs.
@@ -415,7 +434,7 @@ class ValkeyCache(BaseCache[ValueT]):
 
         Uses Valkey's keys pattern matching to find and delete keys.
         """
-        asyncio.run(self.aclear(namespaces))
+        _run_sync(self.aclear(namespaces))
 
     async def aclear(self, namespaces: Sequence[Namespace] | None = None) -> None:
         """Asynchronously delete the cached values for the given namespaces.
