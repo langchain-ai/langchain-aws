@@ -554,10 +554,12 @@ class BedrockEmbeddings(BaseModel, Embeddings):
         raise ValueError(msg)
 
     def _normalize_vector(self, embeddings: List[float]) -> List[float]:
-        """Normalize the embedding to a unit vector."""
+        """Normalize nonzero embeddings and leave zero vectors unchanged."""
         emb = np.array(embeddings)
-        norm_emb = emb / np.linalg.norm(emb)
-        return norm_emb.tolist()
+        norm = np.linalg.norm(emb)
+        if norm == 0:
+            return embeddings
+        return (emb / norm).tolist()
 
     def embed_documents(self, texts: List[str]) -> List[List[float]]:
         """Compute doc embeddings using a Bedrock model.

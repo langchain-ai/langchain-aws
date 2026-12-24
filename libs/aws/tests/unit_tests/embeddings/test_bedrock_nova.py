@@ -142,3 +142,24 @@ class TestNovaEmbeddings:
         # 3/5 = 0.6, 4/5 = 0.8 (unit vector)
         assert abs(result[0] - 0.6) < 0.001
         assert abs(result[1] - 0.8) < 0.001
+
+    def test_normalize_preserves_zero_vectors(self) -> None:
+        """Zero vectors remain finite and do not affect other documents."""
+        client = Mock()
+        body = Mock()
+        client.invoke_model.return_value = {"body": body}
+        body.read.side_effect = [
+            json.dumps({"embeddings": [{"embeddingType": "TEXT", "embedding": vector}]})
+            for vector in ([0.0, 0.0], [0.0, 0.0], [3.0, 4.0])
+        ]
+        embeddings = BedrockEmbeddings(
+            model_id="amazon.nova-2-multimodal-embeddings-v1:0",
+            client=client,
+            normalize=True,
+        )
+
+        assert embeddings.embed_query("query") == [0.0, 0.0]
+        assert embeddings.embed_documents(["first", "second"]) == [
+            [0.0, 0.0],
+            [0.6, 0.8],
+        ]
