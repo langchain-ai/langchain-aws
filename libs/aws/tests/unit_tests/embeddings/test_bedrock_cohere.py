@@ -159,6 +159,36 @@ class TestCohereV4Fixes:
 class TestCohereEmbeddings:
     """Test Cohere embeddings."""
 
+    @pytest.mark.parametrize(
+        "model_id", ["cohere.embed-english-v3", "us.cohere.embed-v4:0"]
+    )
+    @pytest.mark.parametrize("count", [0, 95, 97])
+    def test_reject_mismatched_batch_size(self, model_id: str, count: int) -> None:
+        """A short or long batch must not shift the following document vectors."""
+        embeddings = BedrockEmbeddings(model_id=model_id, client=Mock())
+        vectors = [[1.0]] * count
+        response = {"float": vectors} if "v4" in model_id else vectors
+        with patch.object(BedrockEmbeddings, "_invoke_model") as invoke:
+            invoke.return_value = {"embeddings": response}
+            with pytest.raises(ValueError, match="96 texts"):
+                embeddings.embed_documents(["text"] * 97)
+            invoke.assert_called_once()
+
+    def test_keep_document_order_across_batches(self) -> None:
+        """Return one vector per input, including the final partial batch."""
+        embeddings = BedrockEmbeddings(
+            model_id="cohere.embed-english-v3", client=Mock()
+        )
+        vectors = [[float(i)] for i in range(97)]
+        with patch.object(BedrockEmbeddings, "_invoke_model") as invoke:
+            invoke.side_effect = [
+                {"embeddings": vectors[:96]},
+                {"embeddings": vectors[96:]},
+            ]
+            assert embeddings.embed_documents(["text"] * 97) == vectors
+            assert embeddings.embed_documents([]) == []
+            assert invoke.call_count == 2
+
     @pytest.mark.asyncio
     async def test_aembed_documents_uses_document_embedding(self) -> None:
         """Test that aembed_documents uses document embedding."""

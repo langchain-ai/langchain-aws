@@ -309,8 +309,16 @@ class BedrockEmbeddings(BaseModel, Embeddings):
             else:
                 processed_embeddings = batch_embeddings
 
-            if processed_embeddings is not None:
-                results += processed_embeddings
+            # A short batch would shift every subsequent vector by one or more
+            # document positions, even if the final result count looks correct.
+            expected = len(text_batch)
+            if (
+                not isinstance(processed_embeddings, list)
+                or len(processed_embeddings) != expected
+            ):
+                msg = f"Expected one Cohere embedding per input for {expected} texts"
+                raise ValueError(msg)
+            results.extend(processed_embeddings)
 
         return results
 
