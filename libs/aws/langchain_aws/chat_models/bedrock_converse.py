@@ -2617,6 +2617,8 @@ def _messages_to_bedrock(
     accepts it, after a human or tool message and before an AI message, and is
     hoisted into `system` otherwise.
     """
+    # Callers such as `trim_messages` pass a list they keep using.
+    messages = list(messages)
     for idx, message in enumerate(messages):
         if not isinstance(message, AIMessage):
             continue

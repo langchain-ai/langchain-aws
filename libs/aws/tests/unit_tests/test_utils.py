@@ -421,6 +421,19 @@ def test_trim_message_whitespace_final_ai_message() -> None:
     assert result[1].content[1]["text"] == "Second response."
 
 
+@pytest.mark.parametrize(
+    "content", ["Hi there!  \n", [{"type": "text", "text": "Hi there!  \n"}]]
+)
+def test_trim_message_whitespace_keeps_input_message(content: Any) -> None:
+    messages = [HumanMessage(content="Hello"), AIMessage(content=content)]
+    expected = [message.model_copy(deep=True) for message in messages]
+
+    result = trim_message_whitespace(messages)
+
+    assert result != expected
+    assert messages == expected
+
+
 def test_trim_message_whitespace_final_nonai_message() -> None:
     messages = [
         HumanMessage(content="Hello"),

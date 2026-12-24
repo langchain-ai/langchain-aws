@@ -5209,6 +5209,72 @@ def test_get_num_tokens_from_messages_api_error_fallback() -> None:
         mock_base.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    "ai_message",
+    [
+        pytest.param(
+            AIMessage(
+                content=[
+                    {
+                        "type": "text",
+                        "text": "Paris",
+                        "annotations": [
+                            {
+                                "type": "citation",
+                                "title": "Doc",
+                                "cited_text": "Paris is the capital.",
+                            }
+                        ],
+                    }
+                ],
+                response_metadata={
+                    "output_version": "v1",
+                    "model_provider": "bedrock_converse",
+                },
+            ),
+            id="v1-citations",
+        ),
+        pytest.param(
+            AIMessage(
+                content=[
+                    {
+                        "type": "reasoning_content",
+                        "reasoning_content": {"text": "Thinking."},
+                    },
+                    {"type": "text", "text": "Paris"},
+                ],
+                response_metadata={
+                    "model_provider": "bedrock_converse",
+                    "model_name": "us.amazon.nova-2-lite-v1:0",
+                },
+            ),
+            id="reasoning-from-another-provider",
+        ),
+        pytest.param(AIMessage(content="Paris  \n"), id="trailing-whitespace"),
+    ],
+)
+def test_get_num_tokens_from_messages_keeps_input_messages(
+    ai_message: AIMessage,
+) -> None:
+    """Counting tokens must not rewrite the caller's conversation history."""
+    mocked_client = mock.MagicMock()
+    mocked_client.count_tokens.return_value = {"inputTokens": 42}
+    llm = ChatBedrockConverse(
+        client=mocked_client,
+        model="anthropic.claude-haiku-4-5-20251001-v1:0",
+        region_name="us-east-1",
+    )
+    messages: List[BaseMessage] = [HumanMessage(content="Capital?"), ai_message]
+    expected = [message.model_copy(deep=True) for message in messages]
+
+    llm.get_num_tokens_from_messages(messages)
+    first_request = mocked_client.count_tokens.call_args.kwargs["input"]
+    assert messages == expected
+
+    llm.get_num_tokens_from_messages(messages)
+    assert mocked_client.count_tokens.call_args.kwargs["input"] == first_request
+
+
 def test_bind_tools_with_nova_system_tool_instances() -> None:
     """Test bind_tools with NovaSystemTool instances."""
     from langchain_aws.tools import NovaCodeInterpreterTool, NovaGroundingTool
