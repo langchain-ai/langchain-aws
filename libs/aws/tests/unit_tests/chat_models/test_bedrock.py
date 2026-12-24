@@ -183,6 +183,29 @@ def test__merge_messages_mutation() -> None:
     assert messages == original_messages
 
 
+def test__format_anthropic_messages_keeps_input_messages() -> None:
+    messages = [
+        HumanMessage("Capital?"),
+        AIMessage(
+            [
+                {
+                    "type": "reasoning",
+                    "reasoning": "Thinking.",
+                    "extras": {"signature": "sig"},
+                },
+                {"type": "text", "text": "Paris  \n"},
+            ],
+            response_metadata={"output_version": "v1", "model_provider": "bedrock"},
+        ),
+    ]
+    expected = [message.model_copy(deep=True) for message in messages]
+
+    first = _format_anthropic_messages(messages)
+
+    assert messages == expected
+    assert _format_anthropic_messages(messages) == first
+
+
 def test__format_anthropic_messages_with_tool_calls() -> None:
     system = SystemMessage("fuzz")  # type: ignore[misc]
     human = HumanMessage("foo")  # type: ignore[misc]
