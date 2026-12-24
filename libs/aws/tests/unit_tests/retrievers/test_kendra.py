@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -81,3 +81,27 @@ def test_date_value_string_is_kept() -> None:
     value = DocumentAttributeValue(DateValue="2024-10-27T03:33:20Z")
 
     assert value.value == "2024-10-27T03:33:20Z"
+
+
+@patch("boto3.client")
+@patch("boto3.Session")
+def test_plain_string_credentials(
+    mock_session: MagicMock, mock_boto3_client: MagicMock
+) -> None:
+    """Plain-string AWS keys are passed to boto3 like SecretStr keys."""
+    retriever = AmazonKendraRetriever(
+        index_id="test_index_id",
+        region_name="us-west-2",
+        aws_access_key_id="test_key",  # type: ignore[arg-type]
+        aws_secret_access_key="test_secret",  # type: ignore[arg-type]
+        aws_session_token="test_token",  # type: ignore[arg-type]
+        min_score_confidence=None,
+    )
+
+    mock_session.assert_called_once_with(
+        aws_access_key_id="test_key",
+        aws_secret_access_key="test_secret",
+        aws_session_token="test_token",
+    )
+    mock_boto3_client.assert_not_called()
+    assert retriever.client is mock_session.return_value.client.return_value
