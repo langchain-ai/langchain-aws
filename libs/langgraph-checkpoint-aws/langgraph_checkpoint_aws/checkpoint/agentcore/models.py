@@ -89,6 +89,7 @@ class WriteItem(BaseModel):
     channel: str
     value: Any
     task_path: str = ""
+    idx: int | None = None
 
 
 class CheckpointEvent(BaseModel):

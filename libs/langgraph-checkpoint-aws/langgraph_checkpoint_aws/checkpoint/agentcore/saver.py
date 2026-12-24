@@ -12,6 +12,7 @@ from typing import Any, Literal, TypeAlias
 
 from langchain_core.runnables import RunnableConfig, run_in_executor
 from langgraph.checkpoint.base import (
+    WRITES_IDX_MAP,
     BaseCheckpointSaver,
     ChannelVersions,
     Checkpoint,
@@ -420,8 +421,9 @@ class AgentCoreMemorySaver(BaseCheckpointSaver[str]):
                 channel=channel,
                 value=value,
                 task_path=task_path,
+                idx=WRITES_IDX_MAP.get(channel, idx),
             )
-            for channel, value in writes
+            for idx, (channel, value) in enumerate(writes)
         ]
 
         writes_event = WritesEvent(
@@ -509,8 +511,9 @@ class AgentCoreMemorySaver(BaseCheckpointSaver[str]):
                     channel=channel,
                     value=value,
                     task_path=pw.task_path,
+                    idx=WRITES_IDX_MAP.get(channel, idx),
                 )
-                for channel, value in pw.writes
+                for idx, (channel, value) in enumerate(pw.writes)
             ]
             writes_event = WritesEvent(
                 checkpoint_id=checkpoint["id"],
