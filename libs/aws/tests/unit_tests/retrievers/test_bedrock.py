@@ -868,3 +868,24 @@ def test_agentic_retrieve_helper(mock_create_client):
     assert len(result["results"]) == 1
     assert result["results"][0]["content"]["text"] == "agentic result"
     mock_client.agentic_retrieve_stream.assert_called_once()
+
+
+@patch("boto3.client")
+@patch("boto3.Session")
+def test_plain_string_credentials(mock_session, mock_boto3_client):
+    """Plain-string AWS keys are passed to boto3 like SecretStr keys."""
+    retriever = AmazonKnowledgeBasesRetriever(
+        knowledge_base_id="test_kb_id",
+        region_name="us-west-2",
+        aws_access_key_id="test_key",
+        aws_secret_access_key="test_secret",
+        aws_session_token="test_token",
+    )
+
+    mock_session.assert_called_once_with(
+        aws_access_key_id="test_key",
+        aws_secret_access_key="test_secret",
+        aws_session_token="test_token",
+    )
+    mock_boto3_client.assert_not_called()
+    assert retriever.client is mock_session.return_value.client.return_value

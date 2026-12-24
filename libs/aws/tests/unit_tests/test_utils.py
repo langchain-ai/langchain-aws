@@ -109,6 +109,27 @@ def test_valid_creds_with_session_token(
     assert client == client_instance
 
 
+def test_valid_plain_string_creds(
+    mock_boto3: Tuple[mock.MagicMock, mock.MagicMock, mock.MagicMock],
+) -> None:
+    session_mock, client_mock, client_instance = mock_boto3
+
+    client = create_aws_client(
+        "bedrock-runtime",
+        aws_access_key_id="test_key",
+        aws_secret_access_key="test_secret",
+        aws_session_token="test_token",
+    )
+
+    session_mock.assert_called_once_with(
+        aws_access_key_id="test_key",
+        aws_secret_access_key="test_secret",
+        aws_session_token="test_token",
+    )
+    client_mock.assert_not_called()
+    assert client == client_instance
+
+
 def test_creds_from_profile_name(
     mock_boto3: Tuple[mock.MagicMock, mock.MagicMock, mock.MagicMock],
 ) -> None:
