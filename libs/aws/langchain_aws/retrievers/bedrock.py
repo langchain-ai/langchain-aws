@@ -265,7 +265,8 @@ class AmazonKnowledgeBasesRetriever(BaseRetriever):
             A list of LangChain Documents.
         """
         documents = []
-        for result in results:
+        for raw_result in results:
+            result = raw_result.copy()
             content = AmazonKnowledgeBasesRetriever._get_content_from_result(result)
             result["type"] = result.get("content", {}).get("type", "TEXT")
             result.pop("content")
