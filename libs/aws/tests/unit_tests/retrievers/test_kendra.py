@@ -81,3 +81,9 @@ def test_date_value_string_is_kept() -> None:
     value = DocumentAttributeValue(DateValue="2024-10-27T03:33:20Z")
 
     assert value.value == "2024-10-27T03:33:20Z"
+
+
+def test_min_score_confidence_is_optional(mock_client: MagicMock) -> None:
+    retriever = AmazonKendraRetriever(index_id="test_index_id", client=mock_client)
+
+    assert retriever.min_score_confidence is None
