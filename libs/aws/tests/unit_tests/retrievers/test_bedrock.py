@@ -65,6 +65,21 @@ def amazon_retriever_retrieval_config_dict(mock_client, mock_retriever_config_di
     )
 
 
+def test_retriever_can_reuse_cached_response(
+    amazon_retriever: AmazonKnowledgeBasesRetriever, mock_client: MagicMock
+) -> None:
+    result = {"content": {"text": "cached"}, "metadata": {"key": "value"}}
+    mock_client.retrieve.return_value = {"retrievalResults": [result]}
+    expected = Document(
+        page_content="cached",
+        metadata={"source_metadata": {"key": "value"}, "type": "TEXT", "score": 0},
+    )
+
+    assert amazon_retriever.invoke("query") == [expected]
+    assert amazon_retriever.invoke("query") == [expected]
+    assert result == {"content": {"text": "cached"}, "metadata": {"key": "value"}}
+
+
 def test_retriever_invoke(amazon_retriever, mock_client):
     query = "test query"
     mock_client.retrieve.return_value = {
