@@ -157,6 +157,45 @@ class TestValkeySaverUnit:
         assert fake_valkey_client.ttl(checkpoint_key) > 0
         assert fake_valkey_client.ttl(thread_key) > 0
 
+    def test_put_resent_checkpoint_is_not_duplicated_in_list(
+        self, saver, sample_config
+    ):
+        """Re-sending put for an existing checkpoint_id must not duplicate entries."""
+        c1: Checkpoint = {
+            "v": 1,
+            "id": "cp-1",
+            "ts": "2024-01-01T00:00:00+00:00",
+            "channel_values": {"step": 0},
+            "channel_versions": {"step": 1},
+            "versions_seen": {},
+            "updated_channels": [],
+        }
+        c2: Checkpoint = {
+            "v": 1,
+            "id": "cp-2",
+            "ts": "2024-01-01T00:01:00+00:00",
+            "channel_values": {"step": 1},
+            "channel_versions": {"step": 2},
+            "versions_seen": {},
+            "updated_channels": [],
+        }
+
+        after_c1 = saver.put(sample_config, c1, {"source": "input", "step": 0}, {})
+        saver.put(after_c1, c2, {"source": "loop", "step": 1}, {})
+        # Resend the same put (e.g. caller retry after lost reply)
+        saver.put(after_c1, c2, {"source": "loop", "step": 1}, {})
+
+        all_ids = [
+            t.config["configurable"]["checkpoint_id"] for t in saver.list(sample_config)
+        ]
+        limited_ids = [
+            t.config["configurable"]["checkpoint_id"]
+            for t in saver.list(sample_config, limit=2)
+        ]
+
+        assert all_ids == ["cp-2", "cp-1"]
+        assert limited_ids == ["cp-2", "cp-1"]
+
     def test_get_checkpoint_found(self, saver, fake_valkey_client):
         """Test getting an existing checkpoint."""
         # Store a checkpoint first

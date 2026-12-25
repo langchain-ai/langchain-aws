@@ -74,6 +74,7 @@ def mock_valkey_client():
     pipeline_mock = Mock()
     pipeline_mock.set = Mock(return_value=None)
     pipeline_mock.expire = Mock(return_value=None)
+    pipeline_mock.lrem = Mock(return_value=None)
     pipeline_mock.lpush = Mock(return_value=None)
     pipeline_mock.get = Mock(return_value=None)
     pipeline_mock.execute = AsyncMock(return_value=[True, True, True])
@@ -588,6 +589,50 @@ class TestAsyncValkeySaverPut:
 
         # Verify expire was called with TTL
         # Pipeline expire should have been called (via the pipeline mock)
+
+    @pytest.mark.asyncio
+    async def test_aput_resent_checkpoint_is_not_duplicated_in_alist(
+        self, fake_async_client
+    ):
+        """Re-sending aput for an existing checkpoint_id must not duplicate entries."""
+        saver = AsyncValkeySaver(client=fake_async_client)
+        cfg: RunnableConfig = {
+            "configurable": {"thread_id": "test-thread-123", "checkpoint_ns": ""}
+        }
+        c1 = {
+            "v": 1,
+            "id": "cp-1",
+            "ts": "2024-01-01T00:00:00+00:00",
+            "channel_values": {"step": 0},
+            "channel_versions": {"step": 1},
+            "versions_seen": {},
+            "updated_channels": [],
+        }
+        c2 = {
+            "v": 1,
+            "id": "cp-2",
+            "ts": "2024-01-01T00:01:00+00:00",
+            "channel_values": {"step": 1},
+            "channel_versions": {"step": 2},
+            "versions_seen": {},
+            "updated_channels": [],
+        }
+
+        after_c1 = await saver.aput(cfg, c1, {"source": "input", "step": 0}, {})
+        await saver.aput(after_c1, c2, {"source": "loop", "step": 1}, {})
+        # Resend the same aput (e.g. caller retry after lost reply)
+        await saver.aput(after_c1, c2, {"source": "loop", "step": 1}, {})
+
+        all_ids = [
+            t.config["configurable"]["checkpoint_id"] async for t in saver.alist(cfg)
+        ]
+        limited_ids = [
+            t.config["configurable"]["checkpoint_id"]
+            async for t in saver.alist(cfg, limit=2)
+        ]
+
+        assert all_ids == ["cp-2", "cp-1"]
+        assert limited_ids == ["cp-2", "cp-1"]
 
 
 @pytest.fixture
