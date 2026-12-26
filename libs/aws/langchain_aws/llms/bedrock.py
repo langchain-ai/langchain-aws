@@ -651,7 +651,8 @@ class LLMInputOutputAdapter:
                 f"Unknown streaming response output key for provider: {provider}"
             )
 
-        for event in stream:
+        events = iter(stream)
+        for event in events:
             chunk = event.get("chunk")
             if not chunk:
                 continue
@@ -659,12 +660,12 @@ class LLMInputOutputAdapter:
             chunk_obj = json.loads(chunk.get("bytes").decode())
 
             if provider == "writer" and chunk_obj == "[DONE]":
-                return
+                break
 
             elif provider == "cohere" and (
                 chunk_obj["is_finished"] or chunk_obj[output_key] == "<EOS_TOKEN>"
             ):
-                return
+                break
 
             generation_chunk = _stream_response_to_generation_chunk(
                 chunk_obj,
@@ -683,36 +684,44 @@ class LLMInputOutputAdapter:
                     or opt.get("finish_reason") == "eos_token"
                 ):
                     yield _get_invocation_metrics_chunk(chunk_obj)
-                    return
+                    break
 
             elif (
                 provider == "mistral"
                 and chunk_obj.get(output_key, [{}])[0].get("stop_reason", "") == "stop"
             ):
                 yield _get_invocation_metrics_chunk(chunk_obj)
-                return
+                break
 
             elif provider == "meta" and chunk_obj.get("stop_reason", "") == "stop":
                 yield _get_invocation_metrics_chunk(chunk_obj)
-                return
+                break
 
             elif provider in ("qwen", "openai") and (
                 chunk_obj.get(output_key, [{}])[0].get("finish_reason")
                 in ("stop", "length")
             ):
                 yield _get_invocation_metrics_chunk(chunk_obj)
-                return
+                break
 
             elif messages_api and (chunk_obj.get("type") == "message_stop"):
                 yield _get_invocation_metrics_chunk(chunk_obj)
-                return
+                break
 
-        if messages_api:
-            # A Messages API stream always ends with `message_stop`, which returns
-            # above. Running out of events first means the response was cut off,
-            # so don't hand the partial message back as a finished one.
-            msg = "Incomplete Bedrock response stream: missing message_stop event."
-            raise ConnectionError(msg)
+        else:
+            if messages_api:
+                msg = "Incomplete Bedrock response stream: missing message_stop event."
+                raise ConnectionError(msg)
+            return
+
+        # A model stop event can precede the HTTP chunk terminator. Finish the
+        # same iterator so urllib3 can reuse the connection. Closing the generator
+        # early or raising during parsing skips this step.
+        try:
+            for _ in events:
+                pass
+        except Exception:
+            logger.debug("Error draining completed Bedrock stream", exc_info=True)
 
     @classmethod
     async def aprepare_output_stream(

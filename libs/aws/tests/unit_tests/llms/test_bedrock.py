@@ -1851,3 +1851,68 @@ def test_chat_bedrock_streaming_invoke_raises_on_cut_off_tool_call() -> None:
 
     with pytest.raises(ConnectionError, match="missing message_stop"):
         llm.bind_tools([write_file]).invoke("Write the config")
+
+
+def test_stream_reads_to_eof_after_message_stop() -> None:
+    order = []
+
+    def events():
+        yield from _stream_events(
+            {"type": "message_stop", "amazon-bedrock-invocationMetrics": _USAGE}
+        )
+        order.append("eof")
+
+    body = MagicMock()
+    body.__iter__.return_value = events()
+    body.close.side_effect = lambda: order.append("close")
+    client = MagicMock()
+    client.invoke_model_with_response_stream.return_value = {"body": body}
+    llm = BedrockLLM(client=client, model="anthropic.claude-v2", region="us-west-2")
+    list(
+        llm._prepare_input_and_invoke_stream(
+            prompt=None, messages=[{"role": "user", "content": "Hello"}]
+        )
+    )
+    assert order == ["eof", "close"]
+
+
+@pytest.mark.asyncio
+async def test_astream_reads_to_eof_off_loop_after_done() -> None:
+    threads = []
+
+    def events():
+        yield from MOCK_STREAMING_RESPONSE_WRITER
+        threads.append(threading.get_ident())
+
+    chunks = [
+        chunk
+        async for chunk in LLMInputOutputAdapter.aprepare_output_stream(
+            "writer", {"body": events()}
+        )
+    ]
+    assert "".join(chunk.text for chunk in chunks) == "Hello."
+    assert len(threads) == 1 and threads[0] != threading.get_ident()
+
+
+def test_early_stop_does_not_read_remaining_events() -> None:
+    seen = []
+
+    def events():
+        for event in MOCK_STREAMING_RESPONSE_WRITER:
+            seen.append(event)
+            yield event
+
+    chunks = LLMInputOutputAdapter.prepare_output_stream("writer", {"body": events()})
+    next(chunks)
+    count = len(seen)
+    chunks.close()
+    assert len(seen) == count < len(MOCK_STREAMING_RESPONSE_WRITER)
+
+
+def test_trailer_error_keeps_completed_result() -> None:
+    def events():
+        yield from MOCK_STREAMING_RESPONSE_WRITER
+        raise OSError("socket closed after completion")
+
+    chunks = LLMInputOutputAdapter.prepare_output_stream("writer", {"body": events()})
+    assert "".join(chunk.text for chunk in chunks) == "Hello."
