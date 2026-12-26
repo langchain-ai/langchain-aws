@@ -100,7 +100,8 @@ def parse_agent_response(response: Any) -> OutputType:
         Either a BedrockAgentAction or a BedrockAgentFinish
 
     """
-    response_text = ""
+    chunks = bytearray()
+    return_control = None
     event_stream = response["completion"]
     session_id = response["sessionId"]
     trace_log_elements = []
@@ -110,14 +111,18 @@ def parse_agent_response(response: Any) -> OutputType:
             trace_log_elements.append(event["trace"])
 
         if "returnControl" in event:
+            return_control = event["returnControl"]
             response_text = json.dumps(event, ensure_ascii=False)
             break
 
         if "chunk" in event:
-            response_text = event["chunk"]["bytes"].decode("utf-8")
+            chunks.extend(event["chunk"]["bytes"])
 
         if "files" in event:
             files = event["files"]["files"]
+    else:
+        # A UTF-8 character can span multiple completion chunks.
+        response_text = chunks.decode("utf-8")
 
     trace_log = json.dumps(trace_log_elements, default=_json_serial, ensure_ascii=False)
 
@@ -127,13 +132,6 @@ def parse_agent_response(response: Any) -> OutputType:
         session_id=session_id,
         trace_log=trace_log,
     )
-    if not response_text:
-        return agent_finish
-
-    if "returnControl" not in response_text:
-        return agent_finish
-
-    return_control = json.loads(response_text).get("returnControl")
     if not return_control:
         return agent_finish
 
