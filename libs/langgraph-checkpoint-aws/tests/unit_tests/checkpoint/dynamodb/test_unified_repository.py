@@ -1340,3 +1340,374 @@ class TestDetermineStorageLocation:
         put_item_call = repo.dynamodb_client.put_item.call_args
         item = put_item_call[1]["Item"]
         assert item["ref_loc"]["S"] == "DYNAMODB"
+
+
+class TestPutWritesAtomicity:
+    """Regression tests ensuring failed put_writes batches leave no partial writes."""
+
+    def test_serialization_error_writes_nothing(self) -> None:
+        """A serialization failure on a later write must fail before any DB write."""
+        mock_client = Mock()
+        mock_serializer = Mock()
+        mock_storage = Mock()
+
+        def serialize_fail_second(value: object) -> tuple[str, bytes, None]:
+            if value == "bad":
+                raise TypeError("cannot serialize")
+            return ("msgpack", b"ok", None)
+
+        mock_serializer.serialize.side_effect = serialize_fail_second
+        mock_storage.should_offload_to_s3.return_value = False
+
+        repo = UnifiedRepository(
+            dynamodb_client=mock_client,
+            table_name=TEST_TABLE_NAME,
+            serializer=mock_serializer,
+            storage_strategy=mock_storage,
+        )
+
+        with pytest.raises(TypeError, match="cannot serialize"):
+            repo.put_writes(
+                TEST_THREAD_ID,
+                TEST_CHECKPOINT_NS,
+                TEST_CHECKPOINT_ID,
+                [("a", "good"), ("b", "bad")],
+                task_id=TEST_TASK_ID,
+            )
+
+        mock_client.put_item.assert_not_called()
+        mock_storage.store_data.assert_not_called()
+
+    def test_metadata_failure_rolls_back_prior_writes(self) -> None:
+        """When a later put_item fails, earlier metadata and payloads are deleted."""
+        mock_client = Mock()
+        mock_serializer = Mock()
+        mock_storage = Mock()
+        mock_serializer.serialize.return_value = ("msgpack", b"val", None)
+        mock_storage.should_offload_to_s3.return_value = False
+        mock_client.batch_write_item.return_value = {"UnprocessedItems": {}}
+        mock_storage.batch_delete_data.return_value = {"failed": []}
+
+        throttle = ClientError(
+            {
+                "Error": {
+                    "Code": "ProvisionedThroughputExceededException",
+                    "Message": "throttled",
+                }
+            },
+            "PutItem",
+        )
+        calls = 0
+
+        def fail_on_second(**kwargs: object) -> None:
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise throttle
+
+        mock_client.put_item.side_effect = fail_on_second
+
+        repo = UnifiedRepository(
+            dynamodb_client=mock_client,
+            table_name=TEST_TABLE_NAME,
+            serializer=mock_serializer,
+            storage_strategy=mock_storage,
+        )
+
+        with pytest.raises(ClientError):
+            repo.put_writes(
+                TEST_THREAD_ID,
+                TEST_CHECKPOINT_NS,
+                TEST_CHECKPOINT_ID,
+                [("a", "x"), ("b", "y")],
+                task_id=TEST_TASK_ID,
+            )
+
+        expected_pk = _writes_pk(TEST_THREAD_ID, TEST_CHECKPOINT_NS, TEST_CHECKPOINT_ID)
+        expected_sk = _writes_sk(TEST_TASK_ID, 0)
+        expected_chunk = _writes_ref_pk(
+            TEST_THREAD_ID, TEST_CHECKPOINT_NS, TEST_CHECKPOINT_ID, TEST_TASK_ID, "0"
+        )
+
+        mock_client.batch_write_item.assert_called_once_with(
+            RequestItems={
+                TEST_TABLE_NAME: [
+                    {
+                        "DeleteRequest": {
+                            "Key": {
+                                "PK": {"S": expected_pk},
+                                "SK": {"S": expected_sk},
+                            }
+                        }
+                    }
+                ]
+            }
+        )
+        mock_storage.batch_delete_data.assert_called_once_with(
+            [(expected_chunk, "DYNAMODB")]
+        )
+
+    def test_payload_failure_rolls_back_current_metadata_and_prior_writes(self) -> None:
+        """When store_data fails on write 2, roll back write 2 metadata and write 1."""
+        mock_client = Mock()
+        mock_serializer = Mock()
+        mock_storage = Mock()
+        mock_serializer.serialize.return_value = ("msgpack", b"val", None)
+        mock_storage.should_offload_to_s3.return_value = False
+        mock_client.batch_write_item.return_value = {"UnprocessedItems": {}}
+        mock_storage.batch_delete_data.return_value = {"failed": []}
+
+        store_calls = 0
+
+        def fail_second_store(**kwargs: object) -> str:
+            nonlocal store_calls
+            store_calls += 1
+            if store_calls == 2:
+                raise ClientError(
+                    {"Error": {"Code": "InternalServerError", "Message": "boom"}},
+                    "PutItem",
+                )
+            return "DYNAMODB"
+
+        mock_storage.store_data.side_effect = fail_second_store
+
+        repo = UnifiedRepository(
+            dynamodb_client=mock_client,
+            table_name=TEST_TABLE_NAME,
+            serializer=mock_serializer,
+            storage_strategy=mock_storage,
+        )
+
+        with pytest.raises(ClientError):
+            repo.put_writes(
+                TEST_THREAD_ID,
+                TEST_CHECKPOINT_NS,
+                TEST_CHECKPOINT_ID,
+                [("a", "x"), ("b", "y")],
+                task_id=TEST_TASK_ID,
+            )
+
+        expected_pk = _writes_pk(TEST_THREAD_ID, TEST_CHECKPOINT_NS, TEST_CHECKPOINT_ID)
+        deleted_keys = [
+            req["DeleteRequest"]["Key"]
+            for req in mock_client.batch_write_item.call_args.kwargs["RequestItems"][
+                TEST_TABLE_NAME
+            ]
+        ]
+        assert deleted_keys == [
+            {"PK": {"S": expected_pk}, "SK": {"S": _writes_sk(TEST_TASK_ID, 0)}},
+            {"PK": {"S": expected_pk}, "SK": {"S": _writes_sk(TEST_TASK_ID, 1)}},
+        ]
+        expected_chunk_0 = _writes_ref_pk(
+            TEST_THREAD_ID, TEST_CHECKPOINT_NS, TEST_CHECKPOINT_ID, TEST_TASK_ID, "0"
+        )
+        mock_storage.batch_delete_data.assert_called_once_with(
+            [(expected_chunk_0, "DYNAMODB")]
+        )
+
+    def test_preexisting_item_is_not_deleted_on_later_failure(self) -> None:
+        """Items skipped due to ConditionalCheckFailedException are not rolled back."""
+        mock_client = Mock()
+        mock_serializer = Mock()
+        mock_storage = Mock()
+        mock_serializer.serialize.return_value = ("msgpack", b"val", None)
+        mock_storage.should_offload_to_s3.return_value = False
+        mock_client.batch_write_item.return_value = {"UnprocessedItems": {}}
+
+        conditional_err = ClientError(
+            {"Error": {"Code": "ConditionalCheckFailedException", "Message": "exists"}},
+            "PutItem",
+        )
+        throttle_err = ClientError(
+            {
+                "Error": {
+                    "Code": "ProvisionedThroughputExceededException",
+                    "Message": "throttled",
+                }
+            },
+            "PutItem",
+        )
+        mock_client.put_item.side_effect = [conditional_err, throttle_err]
+
+        repo = UnifiedRepository(
+            dynamodb_client=mock_client,
+            table_name=TEST_TABLE_NAME,
+            serializer=mock_serializer,
+            storage_strategy=mock_storage,
+        )
+
+        with pytest.raises(ClientError) as exc_info:
+            repo.put_writes(
+                TEST_THREAD_ID,
+                TEST_CHECKPOINT_NS,
+                TEST_CHECKPOINT_ID,
+                [("a", "x"), ("b", "y")],
+                task_id=TEST_TASK_ID,
+            )
+
+        assert (
+            exc_info.value.response["Error"]["Code"]
+            == "ProvisionedThroughputExceededException"
+        )
+        mock_client.batch_write_item.assert_not_called()
+        mock_storage.batch_delete_data.assert_not_called()
+
+    def test_rollback_error_does_not_mask_original_exception(self) -> None:
+        """If cleanup itself fails, the original put_writes error is still raised."""
+        mock_client = Mock()
+        mock_serializer = Mock()
+        mock_storage = Mock()
+        mock_serializer.serialize.return_value = ("msgpack", b"val", None)
+        mock_storage.should_offload_to_s3.return_value = False
+
+        original_err = ClientError(
+            {
+                "Error": {
+                    "Code": "ProvisionedThroughputExceededException",
+                    "Message": "throttled",
+                }
+            },
+            "PutItem",
+        )
+        mock_client.put_item.side_effect = [None, original_err]
+        mock_client.batch_write_item.side_effect = RuntimeError("cleanup network down")
+        mock_storage.batch_delete_data.side_effect = RuntimeError("s3 cleanup down")
+
+        repo = UnifiedRepository(
+            dynamodb_client=mock_client,
+            table_name=TEST_TABLE_NAME,
+            serializer=mock_serializer,
+            storage_strategy=mock_storage,
+        )
+
+        with pytest.raises(ClientError) as exc_info:
+            repo.put_writes(
+                TEST_THREAD_ID,
+                TEST_CHECKPOINT_NS,
+                TEST_CHECKPOINT_ID,
+                [("a", "x"), ("b", "y")],
+                task_id=TEST_TASK_ID,
+            )
+
+        assert exc_info.value is original_err
+
+    def test_failed_batch_leaves_get_pending_writes_empty_in_table(self) -> None:
+        """End-to-end table check: a throttled second write leaves no pending writes."""
+        table: dict[tuple[str, str], dict] = {}
+        throttled = False
+
+        def fake_put_item(**kwargs: object) -> dict:
+            nonlocal throttled
+            item = kwargs["Item"]
+            assert isinstance(item, dict)
+            if item.get("channel") == {"S": "b"} and not throttled:
+                throttled = True
+                raise ClientError(
+                    {
+                        "Error": {
+                            "Code": "ProvisionedThroughputExceededException",
+                            "Message": "throttled",
+                        }
+                    },
+                    "PutItem",
+                )
+            key = (item["PK"]["S"], item["SK"]["S"])
+            if (
+                kwargs.get("ConditionExpression") == "attribute_not_exists(PK)"
+                and key in table
+            ):
+                raise ClientError(
+                    {
+                        "Error": {
+                            "Code": "ConditionalCheckFailedException",
+                            "Message": "exists",
+                        }
+                    },
+                    "PutItem",
+                )
+            table[key] = item
+            return {}
+
+        def fake_batch_write_item(**kwargs: object) -> dict:
+            req_items = kwargs["RequestItems"]
+            assert isinstance(req_items, dict)
+            for req in req_items[TEST_TABLE_NAME]:
+                if "DeleteRequest" in req:
+                    k = req["DeleteRequest"]["Key"]
+                    table.pop((k["PK"]["S"], k["SK"]["S"]), None)
+            return {"UnprocessedItems": {}}
+
+        def fake_query(**kwargs: object) -> dict:
+            values = kwargs["ExpressionAttributeValues"]
+            assert isinstance(values, dict)
+            pk_value = values[":pk"]
+            assert isinstance(pk_value, dict)
+            pk = pk_value["S"]
+            items = [v for (item_pk, _), v in sorted(table.items()) if item_pk == pk]
+            return {"Items": items}
+
+        fake_client = Mock()
+        fake_client.put_item.side_effect = fake_put_item
+        fake_client.batch_write_item.side_effect = fake_batch_write_item
+        fake_client.query.side_effect = fake_query
+
+        mock_serializer = Mock()
+        mock_serializer.serialize.side_effect = lambda v: ("msgpack", v.encode(), None)
+        mock_serializer.deserialize.side_effect = lambda _t, d, _c: d.decode()
+
+        chunks: dict[str, bytes] = {}
+        mock_storage = Mock()
+        mock_storage.should_offload_to_s3.return_value = False
+
+        def fake_store_data(**kw: object) -> str:
+            chunk_key = kw["chunk_key"]
+            serialized_data = kw["serialized_data"]
+            assert isinstance(chunk_key, str)
+            assert isinstance(serialized_data, bytes)
+            chunks[chunk_key] = serialized_data
+            return "DYNAMODB"
+
+        mock_storage.store_data.side_effect = fake_store_data
+        mock_storage.retrieve_data.side_effect = lambda ref_key, _loc: chunks.get(
+            ref_key
+        )
+        mock_storage.batch_delete_data.side_effect = lambda items: (
+            [chunks.pop(k, None) for k, _ in items] and {"failed": []}
+        )
+
+        repo = UnifiedRepository(
+            dynamodb_client=fake_client,
+            table_name=TEST_TABLE_NAME,
+            serializer=mock_serializer,
+            storage_strategy=mock_storage,
+        )
+
+        # First attempt fails on write 'b' -> nothing should remain persisted
+        with pytest.raises(ClientError):
+            repo.put_writes(
+                TEST_THREAD_ID,
+                TEST_CHECKPOINT_NS,
+                TEST_CHECKPOINT_ID,
+                [("a", "x"), ("b", "y")],
+                task_id=TEST_TASK_ID,
+            )
+
+        assert (
+            repo.get_pending_writes(
+                TEST_THREAD_ID, TEST_CHECKPOINT_NS, TEST_CHECKPOINT_ID
+            )
+            == []
+        )
+        assert chunks == {}
+
+        # Retry succeeds and persists the full batch
+        repo.put_writes(
+            TEST_THREAD_ID,
+            TEST_CHECKPOINT_NS,
+            TEST_CHECKPOINT_ID,
+            [("a", "x"), ("b", "y")],
+            task_id=TEST_TASK_ID,
+        )
+        assert repo.get_pending_writes(
+            TEST_THREAD_ID, TEST_CHECKPOINT_NS, TEST_CHECKPOINT_ID
+        ) == [(TEST_TASK_ID, "a", "x"), (TEST_TASK_ID, "b", "y")]
