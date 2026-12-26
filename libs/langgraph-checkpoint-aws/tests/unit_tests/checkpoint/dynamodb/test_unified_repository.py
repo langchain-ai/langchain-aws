@@ -1638,7 +1638,11 @@ class TestPutWritesAtomicity:
             return {"UnprocessedItems": {}}
 
         def fake_query(**kwargs: object) -> dict:
-            pk = kwargs["ExpressionAttributeValues"][":pk"]["S"]
+            values = kwargs["ExpressionAttributeValues"]
+            assert isinstance(values, dict)
+            pk_value = values[":pk"]
+            assert isinstance(pk_value, dict)
+            pk = pk_value["S"]
             items = [v for (item_pk, _), v in sorted(table.items()) if item_pk == pk]
             return {"Items": items}
 
@@ -1654,9 +1658,16 @@ class TestPutWritesAtomicity:
         chunks: dict[str, bytes] = {}
         mock_storage = Mock()
         mock_storage.should_offload_to_s3.return_value = False
-        mock_storage.store_data.side_effect = lambda **kw: (
-            chunks.__setitem__(kw["chunk_key"], kw["serialized_data"]) or "DYNAMODB"
-        )
+
+        def fake_store_data(**kw: object) -> str:
+            chunk_key = kw["chunk_key"]
+            serialized_data = kw["serialized_data"]
+            assert isinstance(chunk_key, str)
+            assert isinstance(serialized_data, bytes)
+            chunks[chunk_key] = serialized_data
+            return "DYNAMODB"
+
+        mock_storage.store_data.side_effect = fake_store_data
         mock_storage.retrieve_data.side_effect = lambda ref_key, _loc: chunks.get(
             ref_key
         )
