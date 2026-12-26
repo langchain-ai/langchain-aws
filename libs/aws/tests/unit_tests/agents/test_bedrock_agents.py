@@ -62,9 +62,44 @@ class TestBedrockAgentResponseParser(unittest.TestCase):
         response = self.mock_success_return_of_control_response
         parsed_response: Union[list[BedrockAgentAction], BedrockAgentFinish]
         parsed_response = parse_agent_response(response)
-        self.assertIsInstance(
-            parsed_response, list, "Expected a list of BedrockAgentAction."
-        )
+        assert isinstance(parsed_response, list)
+        self.assertEqual(parsed_response[0].tool, "price_tool_action_group::PriceTool")
+        self.assertEqual(json.loads(parsed_response[0].log), response["completion"][0])
+
+    def test_join_text_chunks_across_trace_events(self) -> None:
+        text = "First part. 完成"
+        data = text.encode("utf-8")
+        for split in (5, len(data) - 1):
+            with self.subTest(split=split):
+                result = parse_agent_response(
+                    {
+                        "sessionId": "123",
+                        "completion": iter(
+                            [
+                                {"chunk": {"bytes": data[:split]}},
+                                {"trace": {"step": 1}},
+                                {"chunk": {"bytes": data[split:]}},
+                            ]
+                        ),
+                    }
+                )
+                assert isinstance(result, BedrockAgentFinish)
+                self.assertEqual(result.return_values["output"], text)
+                self.assertEqual(result.log, text)
+                self.assertEqual(json.loads(result.trace_log or "[]"), [{"step": 1}])
+
+    def test_control_event_examples_in_answer_stay_text(self) -> None:
+        event = self.mock_success_return_of_control_response["completion"][0]
+        for text in ("The event is called returnControl.", json.dumps(event)):
+            with self.subTest(text=text):
+                result = parse_agent_response(
+                    {
+                        "sessionId": "123",
+                        "completion": [{"chunk": {"bytes": text.encode("utf-8")}}],
+                    }
+                )
+                assert isinstance(result, BedrockAgentFinish)
+                self.assertEqual(result.return_values["output"], text)
 
     def test_parse_finish_invocation(self) -> None:
         response = self.mock_success_finish_response
