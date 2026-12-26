@@ -209,6 +209,60 @@ class TestGetTuple:
         assert result.pending_writes is not None
         assert len(result.pending_writes) == 2
 
+    def test_special_writes_replace_only_the_same_task_and_channel(
+        self, memory_saver: MemorySaver
+    ) -> None:
+        buffered = DeferredCheckpointSaver(memory_saver)
+        config = buffered.put(_make_config(), _make_checkpoint(), _make_metadata(), {})
+        buffered.put_writes(config, [("__interrupt__", "old")], "a")
+        buffered.put_writes(config, [("text", "one"), ("text", "two")], "a")
+        buffered.put_writes(config, [("__interrupt__", "other")], "b")
+        buffered.put_writes(config, [("__resume__", "answer")], "a")
+        buffered.put_writes(config, [("__interrupt__", "new")], "a")
+
+        result = buffered.get_tuple(config)
+        assert result is not None
+        assert result.pending_writes == [
+            ("a", "__interrupt__", "new"),
+            ("a", "text", "one"),
+            ("a", "text", "two"),
+            ("b", "__interrupt__", "other"),
+            ("a", "__resume__", "answer"),
+        ]
+        buffered.flush()
+        persisted = memory_saver.get_tuple(config)
+        assert persisted is not None
+        assert persisted.pending_writes is not None
+        # MemorySaver sorts by task and write index on read.
+        assert sorted(persisted.pending_writes) == sorted(result.pending_writes)
+
+    def test_sequential_interrupts_resume_before_flush(
+        self, memory_saver: MemorySaver
+    ) -> None:
+        from typing import TypedDict
+
+        from langgraph.graph import END, START, StateGraph
+        from langgraph.types import Command, interrupt
+
+        class State(TypedDict):
+            answers: list[str]
+
+        def ask(state: State) -> State:
+            return {"answers": [interrupt("first"), interrupt("second")]}
+
+        builder = StateGraph(State)
+        builder.add_node("ask", ask)
+        builder.add_edge(START, "ask")
+        builder.add_edge("ask", END)
+        graph = builder.compile(checkpointer=DeferredCheckpointSaver(memory_saver))
+        config = _make_config()
+
+        graph.invoke({"answers": []}, config, durability="sync")
+        graph.invoke(Command(resume="a"), config, durability="sync")
+        assert [i.value for i in graph.get_state(config).interrupts] == ["second"]
+        result = graph.invoke(Command(resume="b"), config, durability="sync")
+        assert result["answers"] == ["a", "b"]
+
     def test_excludes_writes_for_different_checkpoint(
         self, memory_saver: MemorySaver
     ) -> None:
