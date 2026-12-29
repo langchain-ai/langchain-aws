@@ -651,12 +651,17 @@ class LLMInputOutputAdapter:
                 f"Unknown streaming response output key for provider: {provider}"
             )
 
+        nova_message_stop = False
         for event in stream:
             chunk = event.get("chunk")
             if not chunk:
                 continue
 
             chunk_obj = json.loads(chunk.get("bytes").decode())
+
+            if provider == "nova" and "messageStop" in chunk_obj:
+                # The usage `metadata` event still follows, so keep reading.
+                nova_message_stop = True
 
             if provider == "writer" and chunk_obj == "[DONE]":
                 return
@@ -712,6 +717,12 @@ class LLMInputOutputAdapter:
             # above. Running out of events first means the response was cut off,
             # so don't hand the partial message back as a finished one.
             msg = "Incomplete Bedrock response stream: missing message_stop event."
+            raise ConnectionError(msg)
+
+        if provider == "nova" and not nova_message_stop:
+            # Nova's messages-v1 stream ends with `messageStop`, as ConverseStream
+            # does, so the same check applies.
+            msg = "Incomplete Bedrock response stream: missing messageStop event."
             raise ConnectionError(msg)
 
     @classmethod
