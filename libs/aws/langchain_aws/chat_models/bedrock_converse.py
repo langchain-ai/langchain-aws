@@ -1632,10 +1632,10 @@ class ChatBedrockConverse(BaseChatModel):
             msg = "Incomplete Bedrock response stream: missing messageStop event."
             raise ConnectionError(msg)
 
-    def _get_llm_for_structured_output_no_tool_choice(
+    def _guard_structured_output_no_tool_choice(
         self,
-        schema: Union[Dict, type],
-    ) -> Runnable[LanguageModelInput, BaseMessage]:
+        output_parser: OutputParserLike,
+    ) -> Runnable[AIMessage, Any]:
         admonition = (
             "ChatBedrockConverse structured output relies on forced tool calling, "
             "which is not supported for this model. This method will raise "
@@ -1656,23 +1656,13 @@ class ChatBedrockConverse(BaseChatModel):
             )
             admonition = f"{admonition} {additional_context}"
         warnings.warn(admonition)
-        try:
-            llm = self.bind_tools(
-                [schema],
-                ls_structured_output_format={
-                    "kwargs": {"method": "function_calling"},
-                    "schema": convert_to_openai_tool(schema),
-                },
-            )
-        except Exception:
-            llm = self.bind_tools([schema])
 
         def _raise_if_no_tool_calls(message: AIMessage) -> AIMessage:
             if not message.tool_calls:
                 raise OutputParserException(admonition)
             return message
 
-        return llm | _raise_if_no_tool_calls
+        return RunnableLambda(_raise_if_no_tool_calls) | output_parser
 
     # TODO: Add async support once there are async bedrock.converse methods.
 
@@ -1870,26 +1860,18 @@ class ChatBedrockConverse(BaseChatModel):
             tool_choice = "any"
         else:
             tool_choice = None
-        if tool_choice is None and thinking_forced_tool_use_unsupported(
-            self._get_base_model()
-        ):
-            # TODO: remove restriction to thinking Claude models. If a model does not
-            # support forced tool calling, we we should raise an exception instead of
-            # returning None when no tool calls are generated.
-            llm = self._get_llm_for_structured_output_no_tool_choice(schema)
-        else:
-            try:
-                llm = self.bind_tools(
-                    [schema],
-                    tool_choice=tool_choice,
-                    strict=strict,
-                    ls_structured_output_format={
-                        "kwargs": {"method": "function_calling"},
-                        "schema": convert_to_openai_tool(schema),
-                    },
-                )
-            except Exception:
-                llm = self.bind_tools([schema], tool_choice=tool_choice, strict=strict)
+        try:
+            llm = self.bind_tools(
+                [schema],
+                tool_choice=tool_choice,
+                strict=strict,
+                ls_structured_output_format={
+                    "kwargs": {"method": "function_calling"},
+                    "schema": convert_to_openai_tool(schema),
+                },
+            )
+        except Exception:
+            llm = self.bind_tools([schema], tool_choice=tool_choice, strict=strict)
 
         schema_properties = (
             convert_to_openai_tool(schema)["function"].get("parameters") or {}
@@ -1923,9 +1905,17 @@ class ChatBedrockConverse(BaseChatModel):
                     schema_properties=schema_properties,
                 )
 
+        parser: Runnable[AIMessage, Any] = output_parser
+        base_model = self._get_base_model()
+        if tool_choice is None and (
+            forced_tool_choice_unsupported(base_model)
+            or thinking_forced_tool_use_unsupported(base_model)
+        ):
+            parser = self._guard_structured_output_no_tool_choice(output_parser)
+
         if include_raw:
             parser_assign = RunnablePassthrough.assign(
-                parsed=itemgetter("raw") | output_parser, parsing_error=lambda _: None
+                parsed=itemgetter("raw") | parser, parsing_error=lambda _: None
             )
             parser_none = RunnablePassthrough.assign(parsed=lambda _: None)
             parser_with_fallback = parser_assign.with_fallbacks(
@@ -1933,7 +1923,7 @@ class ChatBedrockConverse(BaseChatModel):
             )
             return RunnableMap(raw=llm) | parser_with_fallback
         else:
-            return llm | output_parser
+            return llm | parser
 
     def _with_structured_output_json_schema(
         self,
