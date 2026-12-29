@@ -1359,7 +1359,7 @@ wheels = [
 
 [[package]]
 name = "langchain-aws"
-version = "1.10.5"
+version = "1.10.6"
 source = { editable = "." }
 dependencies = [
     { name = "boto3" },
