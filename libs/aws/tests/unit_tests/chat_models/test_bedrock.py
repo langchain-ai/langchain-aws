@@ -3009,6 +3009,32 @@ async def test_astream_usage_metadata_includes_cache_tokens() -> None:
     assert usage["total_tokens"] == 726 + 31426 + 2048 + 114
 
 
+def test_mistral_single_turn_prompt() -> None:
+    prompt = ChatPromptAdapter.convert_messages_to_prompt(
+        provider="mistral",
+        messages=[HumanMessage("Hello")],
+        model="mistral.mixtral-8x7b-instruct-v0:1",
+    )
+    assert prompt == "<s>[INST] Hello [/INST]"
+
+
+def test_mistral_prompt_with_system_and_history() -> None:
+    prompt = ChatPromptAdapter.convert_messages_to_prompt(
+        provider="mistral",
+        messages=[
+            SystemMessage("Answer briefly."),
+            HumanMessage("What is 1+1?"),
+            AIMessage("2"),
+            HumanMessage("And 2+2?"),
+        ],
+        model="mistral.mixtral-8x7b-instruct-v0:1",
+    )
+    assert prompt == (
+        "<s>[INST] Answer briefly.\n\nWhat is 1+1? [/INST]\n"
+        "2</s>\n[INST] And 2+2? [/INST]"
+    )
+
+
 def test_convert_one_message_to_text_qwen_system() -> None:
     """Test that SystemMessage is converted to ChatML system format."""
     message = SystemMessage(content="You are a helpful assistant")

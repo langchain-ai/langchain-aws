@@ -232,25 +232,31 @@ def convert_messages_to_prompt_anthropic(
     return text.rstrip()
 
 
-def _convert_one_message_to_text_mistral(message: BaseMessage) -> str:
-    if isinstance(message, ChatMessage):
-        message_text = f"\n\n{message.role.capitalize()}: {message.content}"
-    elif isinstance(message, HumanMessage):
-        message_text = f"[INST] {message.content} [/INST]"
-    elif isinstance(message, AIMessage):
-        message_text = f"{message.content}"
-    elif isinstance(message, SystemMessage):
-        message_text = f"<<SYS>> {message.content} <</SYS>>"
-    else:
-        raise ValueError(f"Got unknown type {message}")
-    return message_text
-
-
 def convert_messages_to_prompt_mistral(messages: List[BaseMessage]) -> str:
-    """Convert a list of messages to a prompt for mistral."""
-    return "\n".join(
-        [_convert_one_message_to_text_mistral(message) for message in messages]
-    )
+    """Format Mistral text completion turns for Bedrock."""
+    parts: List[str] = []
+    instruction: List[str] = []
+    for i, message in enumerate(messages):
+        if isinstance(message, (SystemMessage, HumanMessage)):
+            instruction.append(str(message.content))
+            # Mistral interprets text outside [INST] as an assistant reply.
+            if (
+                isinstance(message, SystemMessage)
+                and i + 1 < len(messages)
+                and isinstance(messages[i + 1], (SystemMessage, HumanMessage))
+            ):
+                continue
+            content = "\n\n".join(instruction)
+            parts.append(f"[INST] {content} [/INST]")
+            instruction.clear()
+        elif isinstance(message, AIMessage):
+            parts.append(f"{message.content}</s>")
+        elif isinstance(message, ChatMessage):
+            parts.append(f"\n\n{message.role.capitalize()}: {message.content}")
+        else:
+            raise ValueError(f"Got unknown type {message}")
+
+    return "<s>" + "\n".join(parts) if parts else ""
 
 
 def _convert_one_message_to_text_deepseek(message: BaseMessage) -> str:
