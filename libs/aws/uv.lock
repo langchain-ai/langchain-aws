@@ -3,14 +3,14 @@ revision = 3
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
-    "python_full_version >= '3.13' and python_full_version < '3.15' and platform_python_implementation == 'PyPy'",
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
+    "python_full_version >= '3.13' and python_full_version < '3.15' and platform_python_implementation == 'PyPy'",
     "python_full_version >= '3.13' and python_full_version < '3.15' and platform_python_implementation != 'PyPy'",
     "python_full_version == '3.12.*' and platform_python_implementation == 'PyPy'",
     "python_full_version == '3.12.*' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_python_implementation == 'PyPy'",
-    "python_full_version < '3.11.5' and platform_python_implementation == 'PyPy'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_python_implementation != 'PyPy'",
+    "python_full_version < '3.11.5' and platform_python_implementation == 'PyPy'",
     "python_full_version < '3.11.5' and platform_python_implementation != 'PyPy'",
 ]
 
@@ -34,14 +34,14 @@ name = "aiohttp"
 version = "3.14.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "aiohappyeyeballs", marker = "python_full_version >= '3.12'" },
-    { name = "aiosignal", marker = "python_full_version >= '3.12'" },
-    { name = "attrs", marker = "python_full_version >= '3.12'" },
-    { name = "frozenlist", marker = "python_full_version >= '3.12'" },
-    { name = "multidict", marker = "python_full_version >= '3.12'" },
-    { name = "propcache", marker = "python_full_version >= '3.12'" },
-    { name = "typing-extensions", marker = "python_full_version == '3.12.*'" },
-    { name = "yarl", marker = "python_full_version >= '3.12'" },
+    { name = "aiohappyeyeballs" },
+    { name = "aiosignal" },
+    { name = "attrs" },
+    { name = "frozenlist" },
+    { name = "multidict" },
+    { name = "propcache" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
+    { name = "yarl" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/6c/4c/bdccd81e9ee225b69c60e7766c9a5b05364f118f4d383713b89a682d772d/aiohttp-3.14.5.tar.gz", hash = "sha256:5558a7f5a05af9ecf744af91e5baefc436f93c9333e656c27ec253f9a6bbe178", size = 8078052, upload-time = "2026-10-11T01:05:12.408Z" }
 wheels = [
@@ -194,8 +194,8 @@ name = "aiosignal"
 version = "1.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "frozenlist", marker = "python_full_version >= '3.12'" },
-    { name = "typing-extensions", marker = "python_full_version == '3.12.*'" },
+    { name = "frozenlist" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/61/62/06741b579156360248d1ec624842ad0edf697050bbaf7c3e46394e106ad1/aiosignal-1.4.0.tar.gz", hash = "sha256:f47eecd9468083c2029cc99945502cb7708b082c232f9aca65da147157b251c7", size = 25007, upload-time = "2025-07-03T22:54:43.528Z" }
 wheels = [
@@ -339,9 +339,9 @@ name = "aws-sdk-bedrock-runtime"
 version = "0.14.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "smithy-aws-core", extra = ["eventstream", "json"], marker = "python_full_version >= '3.12'" },
-    { name = "smithy-core", marker = "python_full_version >= '3.12'" },
-    { name = "smithy-http", extra = ["aiohttp", "urllib3"], marker = "python_full_version >= '3.12'" },
+    { name = "smithy-aws-core", extra = ["eventstream", "json"] },
+    { name = "smithy-core" },
+    { name = "smithy-http", extra = ["aiohttp", "urllib3"] },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/40/b6/b923b64f7a717f69c04d5d2a932007221eabdbc324605fd898c8d75f75ea/aws_sdk_bedrock_runtime-0.14.0.tar.gz", hash = "sha256:da5268e57fea2a4df773b76e1dd9d9afad20eee0327c673e8926ac25a7a6f49f", size = 158824, upload-time = "2026-12-07T23:17:19.27Z" }
 wheels = [
@@ -1359,7 +1359,7 @@ wheels = [
 
 [[package]]
 name = "langchain-aws"
-version = "1.10.4"
+version = "1.10.5"
 source = { editable = "." }
 dependencies = [
     { name = "boto3" },
@@ -1691,7 +1691,7 @@ name = "librt"
 version = "0.17.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "mypy-extensions", marker = "platform_python_implementation != 'PyPy'" },
+    { name = "mypy-extensions" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/ed/82/9b31a8cd0fe33fde43132f43d2dab766976afc0d3d0763ea6082c4385b22/librt-0.17.0.tar.gz", hash = "sha256:fd18d1f708f78577556a7d76505048b9e3ad6ff61b8d9c91616a5a3f1e6c770b", size = 240190, upload-time = "2026-11-19T14:10:49.327Z" }
 wheels = [
@@ -2208,8 +2208,8 @@ resolution-markers = [
     "python_full_version == '3.12.*' and platform_python_implementation == 'PyPy'",
     "python_full_version == '3.12.*' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_python_implementation == 'PyPy'",
-    "python_full_version < '3.11.5' and platform_python_implementation == 'PyPy'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_python_implementation != 'PyPy'",
+    "python_full_version < '3.11.5' and platform_python_implementation == 'PyPy'",
     "python_full_version < '3.11.5' and platform_python_implementation != 'PyPy'",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/a9/75/10dd1f8116a8b796cb2c737b674e02d02e80454bda953fa7e65d8c12b016/numpy-2.0.2.tar.gz", hash = "sha256:883c987dee1880e2a864ab0dc9892292582510604156762362d9326444636e78", size = 18902015, upload-time = "2024-08-26T20:19:40.945Z" }
@@ -2242,8 +2242,8 @@ version = "2.5.5"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
-    "python_full_version >= '3.13' and python_full_version < '3.15' and platform_python_implementation == 'PyPy'",
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
+    "python_full_version >= '3.13' and python_full_version < '3.15' and platform_python_implementation == 'PyPy'",
     "python_full_version >= '3.13' and python_full_version < '3.15' and platform_python_implementation != 'PyPy'",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/4e/3a/8770c288c47f0b5c2a786d3c20e79f66fd245f2d42cd232d7cd5e00e83e5/numpy-2.5.5.tar.gz", hash = "sha256:5cddc243c75114ba845f01b1f87aca1572dbf7b6c2d88636ed3e1d2bccd7f1bf", size = 20873892, upload-time = "2026-11-15T21:32:28.607Z" }
@@ -3196,9 +3196,9 @@ name = "smithy-aws-core"
 version = "0.17.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "aws-sdk-signers", marker = "python_full_version >= '3.12'" },
-    { name = "smithy-core", marker = "python_full_version >= '3.12'" },
-    { name = "smithy-http", marker = "python_full_version >= '3.12'" },
+    { name = "aws-sdk-signers" },
+    { name = "smithy-core" },
+    { name = "smithy-http" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/7a/ed/a7f9a4688264454b918410901e03f27d3a15c1c5aa297941e206a4300866/smithy_aws_core-0.17.0.tar.gz", hash = "sha256:230faee5bc07dd8e05d21b48512b38f11837c735db28a772840f82bba1822e21", size = 81954, upload-time = "2026-12-07T20:43:16.698Z" }
 wheels = [
@@ -3207,10 +3207,10 @@ wheels = [
 
 [package.optional-dependencies]
 eventstream = [
-    { name = "smithy-aws-event-stream", marker = "python_full_version >= '3.12'" },
+    { name = "smithy-aws-event-stream" },
 ]
 json = [
-    { name = "smithy-json", marker = "python_full_version >= '3.12'" },
+    { name = "smithy-json" },
 ]
 
 [[package]]
@@ -3218,7 +3218,7 @@ name = "smithy-aws-event-stream"
 version = "0.8.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "smithy-core", marker = "python_full_version >= '3.12'" },
+    { name = "smithy-core" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/68/a6/c5c792c923d65c911d0d893f6338300be39ccf6ab3616a799a76774890f7/smithy_aws_event_stream-0.8.0.tar.gz", hash = "sha256:fd4c91b4b5f441be796a26cb9b2139a81d5a35d4c2d0d0aee4593e890767b207", size = 15263, upload-time = "2026-12-07T20:43:08.606Z" }
 wheels = [
@@ -3239,7 +3239,7 @@ name = "smithy-http"
 version = "0.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "smithy-core", marker = "python_full_version >= '3.12'" },
+    { name = "smithy-core" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/80/72/12181f36b7991178e846f4011a6f8c3fc87fae4b8cca8094ecb1dba9003c/smithy_http-0.11.0.tar.gz", hash = "sha256:efeeacd3e85ecb0f68b6042d535efd80951e35e77d4d2854d0b4a6478c073f64", size = 61414, upload-time = "2026-12-07T20:43:14.576Z" }
 wheels = [
@@ -3248,14 +3248,14 @@ wheels = [
 
 [package.optional-dependencies]
 aiohttp = [
-    { name = "aiohttp", marker = "python_full_version >= '3.12'" },
-    { name = "yarl", marker = "python_full_version >= '3.12'" },
+    { name = "aiohttp" },
+    { name = "yarl" },
 ]
 awscrt = [
-    { name = "awscrt", marker = "python_full_version >= '3.12'" },
+    { name = "awscrt" },
 ]
 urllib3 = [
-    { name = "urllib3", marker = "python_full_version >= '3.12'" },
+    { name = "urllib3" },
 ]
 
 [[package]]
@@ -3263,7 +3263,7 @@ name = "smithy-json"
 version = "0.8.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "smithy-core", marker = "python_full_version >= '3.12'" },
+    { name = "smithy-core" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/66/f8/530f8805811d59f39e96e2593b19d64954a145fce94b4a3d48fb70703a28/smithy_json-0.8.0.tar.gz", hash = "sha256:f0f9123fa0e3d166b7b11c57bfef9491a586057aaa1189e20082ed810affa34f", size = 8983, upload-time = "2026-12-07T20:43:10.444Z" }
 wheels = [
@@ -3298,8 +3298,8 @@ version = "4.1.5"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy'",
-    "python_full_version >= '3.13' and python_full_version < '3.15' and platform_python_implementation == 'PyPy'",
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
+    "python_full_version >= '3.13' and python_full_version < '3.15' and platform_python_implementation == 'PyPy'",
     "python_full_version >= '3.13' and python_full_version < '3.15' and platform_python_implementation != 'PyPy'",
     "python_full_version == '3.12.*' and platform_python_implementation == 'PyPy'",
     "python_full_version == '3.12.*' and platform_python_implementation != 'PyPy'",
@@ -3645,6 +3645,7 @@ dependencies = [
     { name = "protobuf" },
     { name = "typing-extensions" },
 ]
+sdist = { url = "https://files.pythonhosted.org/packages/1a/50/8028b637df4e1e9fdff80dc52af72baa384d67a05d382745383937825b62/valkey_glide_sync-2.7.0.tar.gz", hash = "sha256:09bbdc758fbef126f871283a5957c128a4d292a963c8de23fcd94176c011f5f9", size = 1557895, upload-time = "2026-12-16T00:59:39.369Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/76/1a/3c558130e3e2a6756e77743deb97003a7f86041c8f21a40254616adb79a8/valkey_glide_sync-2.7.0-cp311-cp311-macosx_10_12_x86_64.whl", hash = "sha256:c9e7f2ac801451346cec1204090e601735fd3edfe3ad3d3efbd6a13b9d0c5847", size = 7262336, upload-time = "2026-12-15T22:14:34.348Z" },
     { url = "https://files.pythonhosted.org/packages/d9/91/57adb0fb91983024333eb5b3ed0bbf47ae71a61047877be3acba07dc8884/valkey_glide_sync-2.7.0-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:c220e8986c770648c5946f5d3402584fd43f9aa78a685620940c2fc3f11f9ffa", size = 6568399, upload-time = "2026-12-15T22:14:36.146Z" },
@@ -4169,9 +4170,9 @@ name = "yarl"
 version = "1.25.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "idna", marker = "python_full_version >= '3.12'" },
-    { name = "multidict", marker = "python_full_version >= '3.12'" },
-    { name = "propcache", marker = "python_full_version >= '3.12'" },
+    { name = "idna" },
+    { name = "multidict" },
+    { name = "propcache" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/75/16/e8be8e2fb175bbf41a0680381a319f1199fae256588241a2ac8677eafb49/yarl-1.25.1.tar.gz", hash = "sha256:03dd38de09bc213e9a8b29761eec33ee1d5318dac0e49d8af36e4d27830e23a7", size = 246245, upload-time = "2026-09-15T19:35:02.264Z" }
 wheels = [
