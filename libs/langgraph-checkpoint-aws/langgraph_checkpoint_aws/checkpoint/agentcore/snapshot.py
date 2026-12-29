@@ -216,6 +216,56 @@ class AgentCoreSnapshotClient(AgentCoreEventClient):
             raise EventNotFoundError(msg)
         return events
 
+    @staticmethod
+    def _shares_timestamp(event: dict[str, Any], page: list[dict[str, Any]]) -> bool:
+        timestamp = event.get("eventTimestamp")
+        return any(
+            other is not event and other.get("eventTimestamp") == timestamp
+            for other in page
+        )
+
+    def _newest_tied_checkpoint(
+        self,
+        event: dict[str, Any],
+        session_id: str,
+        actor_id: str,
+        max_results: int | None,
+    ) -> dict[str, Any]:
+        """Pick the newest checkpoint among events sharing the latest timestamp.
+
+        AgentCore keeps event timestamps to the millisecond and returns events
+        with equal timestamps in arbitrary order, so break the tie by the
+        checkpoint ID, as the legacy format does.
+        """
+        timestamp = event.get("eventTimestamp")
+        params: dict[str, Any] = {
+            "memoryId": self.memory_id,
+            "actorId": actor_id,
+            "sessionId": session_id,
+            "includePayloads": True,
+            "maxResults": max_results or 100,
+            "filter": {"eventMetadata": [_metadata_equals("lc_kind", "checkpoint")]},
+        }
+        candidates: dict[str, dict[str, Any]] = {}
+        while True:
+            response = self.client.list_events(**params)
+            for candidate in response.get("events", []):
+                if candidate.get("eventTimestamp") != timestamp:
+                    return self._highest_checkpoint(candidates)
+                candidates[candidate["eventId"]] = candidate
+            if not response.get("nextToken"):
+                return self._highest_checkpoint(candidates)
+            params["nextToken"] = response["nextToken"]
+
+    def _highest_checkpoint(self, candidates: dict[str, dict[str, Any]]) -> dict:
+        def checkpoint_id(candidate: dict[str, Any]) -> str:
+            for item in self._decode_payload(candidate):
+                if isinstance(item, CheckpointEvent):
+                    return item.checkpoint_id
+            return ""
+
+        return max(candidates.values(), key=checkpoint_id)
+
     def get_snapshot(
         self,
         session_id: str,
@@ -229,7 +279,7 @@ class AgentCoreSnapshotClient(AgentCoreEventClient):
             "actorId": actor_id,
             "sessionId": session_id,
             "includePayloads": True,
-            "maxResults": (max_results or 100) if checkpoint_id else 1,
+            "maxResults": (max_results or 100) if checkpoint_id else 2,
         }
         commit_filter = _metadata_equals("lc_kind", "checkpoint")
         if checkpoint_id:
@@ -263,6 +313,12 @@ class AgentCoreSnapshotClient(AgentCoreEventClient):
                             legacy_writes.append(decoded)
                     continue
                 if metadata.get("lc_kind", {}).get("stringValue") == "checkpoint":
+                    if not checkpoint_id and self._shares_timestamp(
+                        event, response["events"]
+                    ):
+                        event = self._newest_tied_checkpoint(
+                            event, session_id, actor_id, max_results
+                        )
                     return legacy_writes + self._load_snapshot(
                         event, session_id, actor_id
                     )
