@@ -1,3 +1,4 @@
+from typing import Any, Dict
 from unittest.mock import MagicMock, patch
 
 import botocore.session
@@ -29,6 +30,23 @@ def test_initialize_client(
     mock_boto_session.return_value = session_instance
     session_instance.client.return_value = MagicMock()
     assert reranker.client is not None
+
+
+@pytest.mark.parametrize("endpoint_arg", ["base_url", "endpoint_url"])
+@patch("langchain_aws.document_compressors.rerank.create_aws_client")
+def test_custom_endpoint_is_passed_to_client(
+    mock_create_client: MagicMock, endpoint_arg: str
+) -> None:
+    url = "https://vpce-123.bedrock-agent-runtime.us-west-2.vpce.amazonaws.com"
+    kwargs: Dict[str, Any] = {endpoint_arg: url}
+
+    BedrockRerank(
+        model_arn="arn:aws:bedrock:us-west-2::foundation-model/amazon.rerank-v1:0",
+        region_name="us-west-2",
+        **kwargs,
+    )
+
+    assert mock_create_client.call_args.kwargs["endpoint_url"] == url
 
 
 @patch("langchain_aws.document_compressors.rerank.BedrockRerank.rerank")
