@@ -25,6 +25,7 @@ from unittest import mock
 import botocore.session
 import pytest
 from botocore.model import StructureShape
+from langchain_core.exceptions import OutputParserException
 from langchain_core.language_models import BaseChatModel, ModelProfile
 from langchain_core.messages import (
     AIMessage,
@@ -496,7 +497,8 @@ def test_claude_fable_5_1_tool_choice_auto_only() -> None:
 def test_claude_5_5_tool_choice_auto_only(model_id: str) -> None:
     chat_model = ChatBedrockConverse(model=model_id, region_name="us-west-2")
     assert chat_model.supports_tool_choice_values == ("auto",)
-    structured = chat_model.with_structured_output(GetWeather)
+    with pytest.warns(match="structured output"):
+        structured = chat_model.with_structured_output(GetWeather)
     bound_kwargs = cast(RunnableBinding, structured.first).kwargs  # type: ignore[attr-defined]
     assert bound_kwargs.get("tool_choice") is None
 
@@ -8932,6 +8934,72 @@ def test_structured_output_tool_choice_not_supported(thinking_model: str) -> Non
     tool_spec = tool_config["tools"][0]["toolSpec"]
     assert tool_spec["name"] == "ClassifyQuery"
     assert call_kwargs["additionalModelRequestFields"]["thinking"]["type"] == "enabled"
+
+
+@pytest.mark.parametrize("include_raw", [False, True])
+def test_claude_5_6_structured_output_rejects_missing_tool(include_raw: bool) -> None:
+    client = mock.MagicMock()
+    client.converse.return_value = {
+        "output": {"message": {"role": "assistant", "content": [{"text": "Yes."}]}},
+        "stopReason": "end_turn",
+        "usage": {"inputTokens": 10, "outputTokens": 5, "totalTokens": 15},
+    }
+    model = ChatBedrockConverse(
+        client=client,
+        model="global.anthropic.claude-sonnet-5-6",
+        region_name="us-east-1",
+        disable_streaming=True,
+    )
+    with pytest.warns(match="structured output"):
+        structured = model.with_structured_output(
+            ClassifyQuery, include_raw=include_raw, strict=True
+        )
+    if include_raw:
+        result = cast(dict, structured.invoke("How big are cats?"))
+        assert isinstance(result["raw"], AIMessage)
+        assert result["raw"].text == "Yes."
+        assert result["parsed"] is None
+        assert isinstance(result["parsing_error"], OutputParserException)
+    else:
+        with pytest.raises(
+            OutputParserException, match="if tool calls are not generated"
+        ):
+            structured.invoke("How big are cats?")
+    tool_config = client.converse.call_args.kwargs["toolConfig"]
+    assert "toolChoice" not in tool_config
+    assert tool_config["tools"][0]["toolSpec"]["strict"] is True
+
+
+@pytest.mark.parametrize("use_async", [False, True], ids=["stream", "astream"])
+async def test_claude_5_6_structured_output_stream_preserves_raw(
+    use_async: bool,
+) -> None:
+    client = mock.MagicMock()
+    client.converse_stream.return_value = _mock_stream_response()
+    model = ChatBedrockConverse(
+        client=client,
+        model="global.anthropic.claude-sonnet-5-6",
+        region_name="us-east-1",
+    )
+    with pytest.warns(match="structured output"):
+        structured = model.with_structured_output(ClassifyQuery, include_raw=True)
+
+    prompt = "How big are cats?"
+    chunks = (
+        [chunk async for chunk in structured.astream(prompt)]
+        if use_async
+        else list(structured.stream(prompt))
+    )
+    raw_chunks = []
+    for chunk in chunks[:-1]:
+        assert isinstance(chunk, dict)
+        assert chunk.keys() == {"raw"}
+        raw_chunks.append(chunk["raw"].text)
+    assert "".join(raw_chunks) == '{"name": "test"}'
+    final = chunks[-1]
+    assert isinstance(final, dict)
+    assert final["parsed"] is None
+    assert isinstance(final["parsing_error"], OutputParserException)
 
 
 def test_with_structured_output_prompt_prefill_pydantic() -> None:
