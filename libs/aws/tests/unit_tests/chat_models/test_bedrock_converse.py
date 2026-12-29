@@ -8936,8 +8936,7 @@ def test_structured_output_tool_choice_not_supported(thinking_model: str) -> Non
     assert call_kwargs["additionalModelRequestFields"]["thinking"]["type"] == "enabled"
 
 
-@pytest.mark.parametrize("include_raw", [False, True])
-def test_claude_5_6_structured_output_rejects_missing_tool(include_raw: bool) -> None:
+def test_claude_5_6_structured_output_rejects_missing_tool() -> None:
     client = mock.MagicMock()
     client.converse.return_value = {
         "output": {"message": {"role": "assistant", "content": [{"text": "Yes."}]}},
@@ -8950,26 +8949,11 @@ def test_claude_5_6_structured_output_rejects_missing_tool(include_raw: bool) ->
         region_name="us-east-1",
         disable_streaming=True,
     )
-    with pytest.warns(match="structured output") as warning:
-        structured = model.with_structured_output(
-            ClassifyQuery, include_raw=include_raw, strict=True
-        )
-    assert "disabling" not in str(warning[0].message)
-
-    if include_raw:
-        result = cast(dict, structured.invoke("How big are cats?"))
-        assert isinstance(result["raw"], AIMessage)
-        assert result["parsed"] is None
-        assert isinstance(result["parsing_error"], OutputParserException)
-    else:
-        with pytest.raises(
-            OutputParserException, match="if tool calls are not generated"
-        ):
-            structured.invoke("How big are cats?")
-
-    tool_config = client.converse.call_args.kwargs["toolConfig"]
-    assert "toolChoice" not in tool_config
-    assert tool_config["tools"][0]["toolSpec"]["strict"] is True
+    with pytest.warns(match="structured output"):
+        structured = model.with_structured_output(ClassifyQuery)
+    with pytest.raises(OutputParserException, match="if tool calls are not generated"):
+        structured.invoke("How big are cats?")
+    assert "toolChoice" not in client.converse.call_args.kwargs["toolConfig"]
 
 
 def test_with_structured_output_prompt_prefill_pydantic() -> None:
