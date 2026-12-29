@@ -2009,6 +2009,15 @@ def test__messages_to_bedrock_keeps_tool_argument_keys(
     ]
 
 
+def test__messages_to_bedrock_keeps_native_tool_use_argument_keys() -> None:
+    args = {"order_id": "A1", "orderId": "B2", "items": [{"unit_price": 3}]}
+    block = {"toolUse": {"toolUseId": "call_1", "name": "lookup", "input": args}}
+
+    messages, _ = _messages_to_bedrock([AIMessage(content=[block])])
+
+    assert messages[0]["content"] == [block]
+
+
 _TOOL_RESULT_DATA = {
     "order_id": "A1",
     "shipTo": {"postal_code": "98101"},
