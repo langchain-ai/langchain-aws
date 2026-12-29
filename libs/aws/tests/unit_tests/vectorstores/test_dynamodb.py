@@ -243,6 +243,58 @@ class TestDeleteAndGet:
         assert len(docs) == 1
         assert docs[0].id == "a"
 
+    @staticmethod
+    def _item(id_: str) -> dict:
+        return {
+            "id": {"S": id_},
+            "page_content": {"S": f"text-{id_}"},
+            "metadata": {"M": {}},
+        }
+
+    def test_get_by_ids_retries_unprocessed_keys(
+        self, mock_client: Mock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Keys BatchGetItem skips (throttling, 16 MB cap) are fetched again."""
+        monkeypatch.setattr(
+            "langchain_aws.vectorstores.dynamodb.base.time.sleep", lambda _: None
+        )
+        mock_client.batch_get_item.side_effect = [
+            {
+                "Responses": {"docs": [self._item("a")]},
+                "UnprocessedKeys": {
+                    "docs": {"Keys": [{"id": {"S": "b"}}, {"id": {"S": "c"}}]}
+                },
+            },
+            {
+                "Responses": {"docs": [self._item("c")]},
+                "UnprocessedKeys": {"docs": {"Keys": [{"id": {"S": "b"}}]}},
+            },
+            {"Responses": {"docs": [self._item("b")]}, "UnprocessedKeys": {}},
+        ]
+        store = _make_store(mock_client)
+
+        docs = store.get_by_ids(["a", "b", "c"])
+
+        assert [doc.id for doc in docs] == ["a", "b", "c"]
+        assert mock_client.batch_get_item.call_count == 3
+        retry_request = mock_client.batch_get_item.call_args_list[2].kwargs
+        assert retry_request["RequestItems"] == {"docs": {"Keys": [{"id": {"S": "b"}}]}}
+
+    def test_get_by_ids_raises_when_keys_stay_unprocessed(
+        self, mock_client: Mock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "langchain_aws.vectorstores.dynamodb.base.time.sleep", lambda _: None
+        )
+        mock_client.batch_get_item.return_value = {
+            "Responses": {"docs": []},
+            "UnprocessedKeys": {"docs": {"Keys": [{"id": {"S": "a"}}]}},
+        }
+        store = _make_store(mock_client)
+
+        with pytest.raises(RuntimeError, match="unprocessed"):
+            store.get_by_ids(["a"])
+
 
 class TestFromTexts:
     def test_from_texts_provisions_and_adds(self, mock_client: Mock) -> None:
