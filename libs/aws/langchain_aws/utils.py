@@ -154,13 +154,22 @@ def get_token_ids_anthropic(text: str) -> List[int]:
     return encoded_text.ids
 
 
+def _plain_secret(value: Any) -> Optional[str]:
+    """Return the plain string for a ``SecretStr``/``str``/``None`` value."""
+    if value is None:
+        return None
+    if isinstance(value, SecretStr):
+        return value.get_secret_value()
+    return str(value)
+
+
 def create_aws_client(
     service_name: str,
     region_name: Optional[str] = None,
     credentials_profile_name: Optional[str] = None,
-    aws_access_key_id: Optional[SecretStr] = None,
-    aws_secret_access_key: Optional[SecretStr] = None,
-    aws_session_token: Optional[SecretStr] = None,
+    aws_access_key_id: Optional[Union[SecretStr, str]] = None,
+    aws_secret_access_key: Optional[Union[SecretStr, str]] = None,
+    aws_session_token: Optional[Union[SecretStr, str]] = None,
     endpoint_url: Optional[str] = None,
     config: Any = None,
     api_key: Optional[SecretStr] = None,
@@ -271,13 +280,11 @@ def create_aws_client(
             session = boto3.Session(profile_name=credentials_profile_name)
         elif aws_access_key_id and aws_secret_access_key:
             session_params = {
-                "aws_access_key_id": aws_access_key_id.get_secret_value(),
-                "aws_secret_access_key": aws_secret_access_key.get_secret_value(),
+                "aws_access_key_id": _plain_secret(aws_access_key_id),
+                "aws_secret_access_key": _plain_secret(aws_secret_access_key),
             }
             if aws_session_token:
-                session_params["aws_session_token"] = (
-                    aws_session_token.get_secret_value()
-                )
+                session_params["aws_session_token"] = _plain_secret(aws_session_token)
             # session_params contains valid boto3.Session parameters but type stubs are
             # overly restrictive
             session = boto3.Session(**session_params)  # type: ignore[arg-type]

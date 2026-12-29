@@ -44,6 +44,7 @@ from langchain_aws.utils import (
     _MANTLE_GUARDRAILS_ERR_MSG,
     _BedrockApiKeyProvider,
     _check_no_mantle_guardrail_headers,
+    _plain_secret,
 )
 
 _MANTLE_BASE_URL_TEMPLATE = "https://bedrock-mantle.{region}.api.aws/v1"
@@ -87,15 +88,6 @@ def _handle_mantle_error(error: openai.APIError) -> NoReturn:
         ) from error
 
     raise error
-
-
-def _plain_secret(value: Any) -> str | None:
-    """Return the plain string for a ``SecretStr``/``str``/``None`` value."""
-    if value is None:
-        return None
-    if isinstance(value, SecretStr):
-        return value.get_secret_value()
-    return str(value)
 
 
 class ChatOpenAIMantle(BaseChatOpenAI):
