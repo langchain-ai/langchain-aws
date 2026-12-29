@@ -1991,6 +1991,33 @@ def test__bedrock_to_lc() -> None:
     assert expected == actual
 
 
+@pytest.mark.parametrize(
+    ("block_type", "field"),
+    [("tool_use", "input"), ("server_tool_use", "input"), ("tool_call", "args")],
+)
+def test__messages_to_bedrock_keeps_tool_argument_keys(
+    block_type: str, field: str
+) -> None:
+    # Content-only histories have no separate AIMessage.tool_calls to restore args.
+    args = {"order_id": "A1", "orderId": "B2", "items": [{"unit_price": 3}]}
+    block = {"type": block_type, "id": "call_1", "name": "lookup", field: args}
+
+    messages, _ = _messages_to_bedrock([AIMessage(content=[block])])
+
+    assert messages[0]["content"] == [
+        {"toolUse": {"toolUseId": "call_1", "name": "lookup", "input": args}}
+    ]
+
+
+def test__messages_to_bedrock_keeps_native_tool_use_argument_keys() -> None:
+    args = {"order_id": "A1", "orderId": "B2", "items": [{"unit_price": 3}]}
+    block = {"toolUse": {"toolUseId": "call_1", "name": "lookup", "input": args}}
+
+    messages, _ = _messages_to_bedrock([AIMessage(content=[block])])
+
+    assert messages[0]["content"] == [block]
+
+
 _TOOL_RESULT_DATA = {
     "order_id": "A1",
     "shipTo": {"postal_code": "98101"},
