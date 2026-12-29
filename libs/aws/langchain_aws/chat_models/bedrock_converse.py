@@ -9,6 +9,7 @@ import warnings
 from operator import itemgetter
 from typing import (
     Any,
+    AsyncIterator,
     Callable,
     Dict,
     Iterator,
@@ -58,7 +59,9 @@ from langchain_core.messages.tool import tool_call_chunk
 from langchain_core.output_parsers.base import OutputParserLike
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.runnables import (
+    AddableDict,
     Runnable,
+    RunnableGenerator,
     RunnableLambda,
     RunnableMap,
     RunnablePassthrough,
@@ -1632,10 +1635,7 @@ class ChatBedrockConverse(BaseChatModel):
             msg = "Incomplete Bedrock response stream: missing messageStop event."
             raise ConnectionError(msg)
 
-    def _get_llm_for_structured_output_no_tool_choice(
-        self,
-        schema: Union[Dict, type],
-    ) -> Runnable[LanguageModelInput, BaseMessage]:
+    def _missing_structured_output_tool_message(self) -> str:
         admonition = (
             "ChatBedrockConverse structured output relies on forced tool calling, "
             "which is not supported for this model. This method will raise "
@@ -1655,24 +1655,7 @@ class ChatBedrockConverse(BaseChatModel):
                 "`reasoning_effort` is set in `additional_model_request_fields`."
             )
             admonition = f"{admonition} {additional_context}"
-        warnings.warn(admonition)
-        try:
-            llm = self.bind_tools(
-                [schema],
-                ls_structured_output_format={
-                    "kwargs": {"method": "function_calling"},
-                    "schema": convert_to_openai_tool(schema),
-                },
-            )
-        except Exception:
-            llm = self.bind_tools([schema])
-
-        def _raise_if_no_tool_calls(message: AIMessage) -> AIMessage:
-            if not message.tool_calls:
-                raise OutputParserException(admonition)
-            return message
-
-        return llm | _raise_if_no_tool_calls
+        return admonition
 
     # TODO: Add async support once there are async bedrock.converse methods.
 
@@ -1870,25 +1853,18 @@ class ChatBedrockConverse(BaseChatModel):
             tool_choice = "any"
         else:
             tool_choice = None
-        base_model = self._get_base_model()
-        if tool_choice is None and (
-            forced_tool_choice_unsupported(base_model)
-            or thinking_forced_tool_use_unsupported(base_model)
-        ):
-            llm = self._get_llm_for_structured_output_no_tool_choice(schema)
-        else:
-            try:
-                llm = self.bind_tools(
-                    [schema],
-                    tool_choice=tool_choice,
-                    strict=strict,
-                    ls_structured_output_format={
-                        "kwargs": {"method": "function_calling"},
-                        "schema": convert_to_openai_tool(schema),
-                    },
-                )
-            except Exception:
-                llm = self.bind_tools([schema], tool_choice=tool_choice, strict=strict)
+        try:
+            llm = self.bind_tools(
+                [schema],
+                tool_choice=tool_choice,
+                strict=strict,
+                ls_structured_output_format={
+                    "kwargs": {"method": "function_calling"},
+                    "schema": convert_to_openai_tool(schema),
+                },
+            )
+        except Exception:
+            llm = self.bind_tools([schema], tool_choice=tool_choice, strict=strict)
 
         schema_properties = (
             convert_to_openai_tool(schema)["function"].get("parameters") or {}
@@ -1921,6 +1897,61 @@ class ChatBedrockConverse(BaseChatModel):
                     first_tool_only=True,
                     schema_properties=schema_properties,
                 )
+
+        base_model = self._get_base_model()
+        if tool_choice is None and (
+            forced_tool_choice_unsupported(base_model)
+            or thinking_forced_tool_use_unsupported(base_model)
+        ):
+            admonition = self._missing_structured_output_tool_message()
+            warnings.warn(admonition)
+
+            def require_tool(message: AIMessage) -> AIMessage:
+                if not message.tool_calls:
+                    raise OutputParserException(admonition)
+                return message
+
+            parser = RunnableLambda(require_tool) | output_parser
+            if not include_raw:
+                return llm | parser
+
+            def parse_raw(message: AIMessage) -> AddableDict:
+                try:
+                    return AddableDict(
+                        parsed=parser.invoke(message), parsing_error=None
+                    )
+                except Exception as error:
+                    return AddableDict(parsed=None, parsing_error=error)
+
+            def parse_stream(messages: Iterator[AIMessage]) -> Iterator[AddableDict]:
+                raw = None
+                for chunk in messages:
+                    yield AddableDict(raw=chunk)
+                    raw = (
+                        raw + chunk
+                        if isinstance(raw, AIMessageChunk)
+                        and isinstance(chunk, AIMessageChunk)
+                        else chunk
+                    )
+                if raw is not None:
+                    yield parse_raw(raw)
+
+            async def parse_astream(
+                messages: AsyncIterator[AIMessage],
+            ) -> AsyncIterator[AddableDict]:
+                raw = None
+                async for chunk in messages:
+                    yield AddableDict(raw=chunk)
+                    raw = (
+                        raw + chunk
+                        if isinstance(raw, AIMessageChunk)
+                        and isinstance(chunk, AIMessageChunk)
+                        else chunk
+                    )
+                if raw is not None:
+                    yield parse_raw(raw)
+
+            return llm | RunnableGenerator(parse_stream, parse_astream)
 
         if include_raw:
             parser_assign = RunnablePassthrough.assign(
