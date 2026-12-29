@@ -1623,6 +1623,82 @@ def test__messages_to_bedrock_drops_foreign_block_in_tool_results(
     }
 
 
+@pytest.mark.parametrize("output_version", ["v0", "v1"])
+@pytest.mark.parametrize(
+    "result_content",
+    [
+        [
+            {
+                "type": "web_search_result",
+                "url": "https://example.com/a",
+                "title": "Example",
+                "encrypted_content": "abc",
+                "page_age": None,
+            }
+        ],
+        {"type": "web_search_tool_result_error", "error_code": "unavailable"},
+    ],
+    ids=["results", "error"],
+)
+def test__messages_to_bedrock_drops_foreign_server_tool_exchange(
+    output_version: str, result_content: Any
+) -> None:
+    """Another provider's server tool call and result drop; the answer survives."""
+    message = AIMessage(
+        content=[
+            {
+                "type": "server_tool_use",
+                "id": "srvtoolu_abc",
+                "name": "web_search",
+                "input": {"query": "python 3.14"},
+            },
+            {
+                "type": "web_search_tool_result",
+                "tool_use_id": "srvtoolu_abc",
+                "content": result_content,
+            },
+            {"type": "text", "text": "Python 3.14 is out."},
+        ],
+        response_metadata={"model_provider": "anthropic"},
+    )
+    if output_version == "v1":
+        message = message.model_copy(
+            update={
+                "content": message.content_blocks,
+                "response_metadata": {
+                    "model_provider": "anthropic",
+                    "output_version": "v1",
+                },
+            }
+        )
+    messages: list[BaseMessage] = [
+        HumanMessage("What changed?"),
+        message,
+        HumanMessage("Summarize that."),
+    ]
+
+    actual_messages, _ = _messages_to_bedrock(messages)
+
+    assert actual_messages == [
+        {"role": "user", "content": [{"text": "What changed?"}]},
+        {"role": "assistant", "content": [{"text": "Python 3.14 is out."}]},
+        {"role": "user", "content": [{"text": "Summarize that."}]},
+    ]
+
+
+def test__lc_content_to_bedrock_rejects_foreign_server_tool_result() -> None:
+    """Outside assistant turns, a foreign result is reported, not dropped."""
+    block = {
+        "type": "server_tool_result",
+        "tool_call_id": "srvtoolu_abc",
+        "status": "success",
+        "output": [],
+    }
+
+    with pytest.raises(ValueError, match="Unsupported content block type"):
+        _lc_content_to_bedrock([block])
+
+
 def test__messages_to_bedrock_keeps_tool_calls_when_content_dropped() -> None:
     """Tool calls repopulate the turn, so no placeholder is needed."""
     messages: list[BaseMessage] = [

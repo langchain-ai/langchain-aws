@@ -3508,8 +3508,13 @@ def _lc_content_to_bedrock(
                     }
                 }
             )
-        # Server tools use the same toolResult format as regular tools.
-        elif block["type"] in ("tool_result", "server_tool_result"):
+        # Bedrock's server tools use the same toolResult format as regular tools.
+        # langchain-core uses the same type name for other providers' normalized
+        # server tool results, which carry no `toolUseId` and have no Bedrock
+        # equivalent, so those fall through to the unsupported-block handling.
+        elif block["type"] == "tool_result" or (
+            block["type"] == "server_tool_result" and "toolUseId" in block
+        ):
             bedrock_content.append(
                 {
                     "toolResult": {
