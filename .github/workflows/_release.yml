@@ -126,7 +126,7 @@ jobs:
           # since that's how Python imports packages with dashes in the name.
           IMPORT_NAME="$(echo "$PKG_NAME" | sed s/-/_/g)"
 
-          uv run --no-sync python -c "import $IMPORT_NAME; print(dir($IMPORT_NAME))"
+          uv run --no-sync python -P -c "import $IMPORT_NAME; print(dir($IMPORT_NAME))"
 
       - name: Import test dependencies
         run: uv sync --group test --group test_integration
