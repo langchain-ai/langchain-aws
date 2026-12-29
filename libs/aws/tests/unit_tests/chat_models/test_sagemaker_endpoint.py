@@ -5,6 +5,7 @@ import json
 from typing import Any, Dict, List
 from unittest.mock import Mock
 
+import pytest
 from langchain_core.messages import (
     AIMessage,
     AIMessageChunk,
@@ -287,3 +288,61 @@ def test_stream_passthrough_ai_message_chunk() -> None:
     assert final.usage_metadata == usage  # type: ignore[union-attr]
     assert final.response_metadata == resp_meta
     assert final.id == msg_id
+
+
+def _failing_llm(error: Exception) -> ChatSagemakerEndpoint:
+    client = Mock()
+    client.invoke_endpoint.side_effect = error
+    client.invoke_endpoint_with_response_stream.side_effect = error
+    return ChatSagemakerEndpoint(
+        endpoint_name="test-endpoint",
+        region_name="us-east-1",
+        content_handler=DefaultHandler(),
+        client=client,
+    )
+
+
+@pytest.mark.parametrize("method", ["invoke", "ainvoke"])
+async def test_endpoint_error_is_reported_to_callbacks_once(
+    method: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """langchain-core reports a failed call to on_llm_error; the model must not."""
+    from botocore.exceptions import ClientError
+    from langchain_core.callbacks import BaseCallbackHandler
+
+    error = ClientError(
+        {"Error": {"Code": "ModelError", "Message": "Received server error (500)"}},
+        "InvokeEndpoint",
+    )
+    handler = BaseCallbackHandler()
+    on_llm_error = Mock()
+    monkeypatch.setattr(handler, "on_llm_error", on_llm_error)
+    llm = _failing_llm(error)
+
+    with pytest.raises(ClientError):
+        if method == "invoke":
+            llm.invoke("Hello", config={"callbacks": [handler]})
+        else:
+            await llm.ainvoke("Hello", config={"callbacks": [handler]})
+
+    on_llm_error.assert_called_once()
+    assert on_llm_error.call_args.args[0] is error
+
+
+def test_stream_leaves_error_reporting_to_caller() -> None:
+    from botocore.exceptions import ClientError
+
+    error = ClientError(
+        {"Error": {"Code": "ModelError", "Message": "Received server error (500)"}},
+        "InvokeEndpointWithResponseStream",
+    )
+    run_manager = Mock()
+
+    with pytest.raises(ClientError):
+        list(
+            _failing_llm(error)._stream(
+                [HumanMessage(content="hi")], run_manager=run_manager
+            )
+        )
+
+    run_manager.on_llm_error.assert_not_called()

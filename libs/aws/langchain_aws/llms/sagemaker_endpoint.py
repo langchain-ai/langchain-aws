@@ -365,8 +365,6 @@ class SagemakerEndpoint(LLM):
 
         except Exception as e:
             logger.exception("Error raised by streaming inference endpoint")
-            if run_manager is not None:
-                run_manager.on_llm_error(e)
             raise e
 
     def _call(
@@ -422,8 +420,6 @@ class SagemakerEndpoint(LLM):
             response = self.client.invoke_endpoint(**invocation_params)
         except Exception as e:
             logger.exception("Error raised by inference endpoint")
-            if run_manager is not None:
-                run_manager.on_llm_error(e)
             raise e
 
         text = self.content_handler.transform_output(response["Body"])

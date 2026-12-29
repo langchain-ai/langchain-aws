@@ -446,8 +446,6 @@ class ChatSagemakerEndpoint(BaseChatModel):
 
         except Exception as e:
             logger.exception("Error raised by streaming inference endpoint")
-            if run_manager is not None:
-                run_manager.on_llm_error(e)
             raise e
 
     def _generate(
@@ -462,8 +460,6 @@ class ChatSagemakerEndpoint(BaseChatModel):
             response = self.client.invoke_endpoint(**invocation_params)
         except Exception as e:
             logging.error(f"Error raised by inference endpoint: {e}")
-            if run_manager is not None:
-                run_manager.on_llm_error(e)
             raise e
         logger.debug(f"The message received from SageMaker: {response['Body']}")
 
