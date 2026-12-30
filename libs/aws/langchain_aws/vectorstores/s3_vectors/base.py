@@ -454,7 +454,7 @@ class AmazonS3Vectors(VectorStore):
 
         """
         query_vector = self._get_query_embedding().embed_query(query)
-        response = self.client.query_vectors(
+        vectors = self._query_vectors(
             vectorBucketName=self.vector_bucket_name,
             indexName=self.index_name,
             topK=k,
@@ -463,8 +463,8 @@ class AmazonS3Vectors(VectorStore):
             returnMetadata=True,
             returnDistance=True,
         )
-        docs = [self._create_document(vector) for vector in response["vectors"]]
-        distances = [vector["distance"] for vector in response["vectors"]]
+        docs = [self._create_document(vector) for vector in vectors]
+        distances = [vector["distance"] for vector in vectors]
         return list(zip(docs, distances))
 
     def similarity_search_by_vector(
@@ -488,7 +488,7 @@ class AmazonS3Vectors(VectorStore):
             List of `Document` objects most similar to the query vector.
 
         """
-        response = self.client.query_vectors(
+        vectors = self._query_vectors(
             vectorBucketName=self.vector_bucket_name,
             indexName=self.index_name,
             topK=k,
@@ -497,7 +497,7 @@ class AmazonS3Vectors(VectorStore):
             returnMetadata=True,
             returnDistance=False,
         )
-        return [self._create_document(vector) for vector in response["vectors"]]
+        return [self._create_document(vector) for vector in vectors]
 
     def hybrid_search(
         self,
@@ -862,6 +862,22 @@ class AmazonS3Vectors(VectorStore):
             keys = [self.page_content_metadata_key]
         return [{"text": query, "metadataKey": key} for key in keys]
 
+    def _query_vectors(self, **params: Any) -> list[dict]:
+        """Run `query_vectors` and return the matched vectors of every page.
+
+        S3 Vectors returns up to 100 results per page, so a `topK` above that needs
+        several requests.
+        See: https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors-limitations.html
+        """
+        vectors: list[dict] = []
+        while True:
+            response = self.client.query_vectors(**params)
+            vectors.extend(response["vectors"])
+            next_token = response.get("nextToken")
+            if not next_token:
+                return vectors
+            params["nextToken"] = next_token
+
     def _text_query(
         self,
         query: str,
@@ -884,7 +900,7 @@ class AmazonS3Vectors(VectorStore):
             params["queryVector"] = {self.data_type: query_vector}
         if filter is not None:
             params["filter"] = filter
-        return self.client.query_vectors(**params)["vectors"]
+        return self._query_vectors(**params)
 
     def _create_document(
         self, vector: dict, *, deepcopy_metadata: bool = False
