@@ -278,6 +278,7 @@ class ChatSagemakerEndpoint(BaseChatModel):
     """
     Example:
         ```python
+        from langchain_core.messages import AIMessage
         from langchain_aws.chat_models.sagemaker_endpoint import ChatModelContentHandler
 
         class ContentHandler(ChatModelContentHandler):
@@ -287,12 +288,14 @@ class ChatSagemakerEndpoint(BaseChatModel):
             def transform_input(
                 self, prompt: List[Dict[str, Any]], model_kwargs: Dict
             ) -> bytes:
-                input_str = json.dumps({prompt: prompt, **model_kwargs})
+                input_str = json.dumps({"messages": prompt, **model_kwargs})
                 return input_str.encode('utf-8')
 
             def transform_output(self, output: bytes) -> BaseMessage:
                 response_json = json.loads(output.read().decode("utf-8"))
-                return response_json[0]["generated_text"]
+                return AIMessage(
+                    content=response_json["choices"][0]["message"]["content"]
+                )
         ```
     """
 
