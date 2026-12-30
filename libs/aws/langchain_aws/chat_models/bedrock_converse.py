@@ -3335,8 +3335,10 @@ def _lc_content_to_bedrock(
         content = [{"type": "text", "text": EMPTY_CONTENT}]
 
     bedrock_content: List[Dict[str, Any]] = []
-    # Tool arguments and JSON results use the tool's own field names.
-    for block in _snake_to_camel_keys(content, excluded_keys={"input", "args", "json"}):
+    # Tool arguments and results use the tool's own field names.
+    for block in _snake_to_camel_keys(
+        content, excluded_keys={"input", "args", "json", "output"}
+    ):
         if isinstance(block, str):
             bedrock_content.append({"text": block})
         # Assume block is already in bedrock format.
@@ -3508,10 +3510,23 @@ def _lc_content_to_bedrock(
                     }
                 }
             )
-        # Bedrock's server tools use the same toolResult format as regular tools.
-        # langchain-core uses the same type name for other providers' normalized
-        # server tool results, which carry no `toolUseId` and have no Bedrock
-        # equivalent, so those fall through to the unsupported-block handling.
+        # Another provider's server tool exchange, as normalized by langchain-core.
+        # Bedrock has no equivalent, so replay what is readable as text.
+        elif drop_unsupported and block["type"] == "server_tool_call":
+            name = (block.get("extras") or {}).get("toolName") or block.get("name")
+            bedrock_content.append(
+                {"text": _tool_call_to_text(name, block.get("args") or {})}
+            )
+        elif (
+            drop_unsupported
+            and block["type"] == "server_tool_result"
+            and "toolUseId" not in block
+        ):
+            if result_text := _server_tool_result_to_text(block):
+                bedrock_content.append({"text": result_text})
+            else:
+                _log_dropped_block(block)
+        # Bedrock's own server tools use the same toolResult format as regular tools.
         elif block["type"] == "tool_result" or (
             block["type"] == "server_tool_result" and "toolUseId" in block
         ):
@@ -3583,6 +3598,57 @@ def _lc_content_to_bedrock(
             raise ValueError(f"Unsupported content block type:\n{block}")
     # drop empty text blocks
     return [block for block in bedrock_content if block.get("text", True)]
+
+
+def _tool_call_to_text(name: Optional[str], args: Any) -> str:
+    """Describe a tool call as text, for requests that can't carry the block."""
+    name = name or "function"
+    if not args:
+        return f"[Called {name}]"
+    args_json = json.dumps(args, ensure_ascii=False, default=str)
+    return f"[Called {name} with parameters: {args_json}]"
+
+
+def _server_tool_result_to_text(block: Dict[str, Any]) -> Optional[str]:
+    """Describe another provider's server tool result as text.
+
+    Returns `None` when the result holds nothing a model could read.
+    """
+    output = _readable_tool_output(block.get("output"))
+    if output is None:
+        return None
+    if not isinstance(output, str):
+        output = json.dumps(output, ensure_ascii=False, default=str)
+    label = "Tool error" if block.get("status") == "error" else "Tool output"
+    return f"[{label}: {output}]"
+
+
+def _readable_tool_output(value: Any) -> Any:
+    """Strip empty, encrypted, and binary values from a server tool's output.
+
+    Encrypted fields only mean something to the provider that issued them, and
+    inline file data would fill the prompt with base64.
+
+    Returns `None` when nothing is left.
+    """
+    if isinstance(value, dict):
+        readable = {
+            key: item
+            for key, raw in value.items()
+            if key != "type"
+            and not str(key).startswith("encrypted_")
+            and not (key == "data" and value.get("type") == "base64")
+            and (item := _readable_tool_output(raw)) is not None
+        }
+        return readable or None
+    if isinstance(value, list):
+        items = [
+            item for raw in value if (item := _readable_tool_output(raw)) is not None
+        ]
+        return items or None
+    if isinstance(value, bytes) or (isinstance(value, str) and not value.strip()):
+        return None
+    return value
 
 
 def _bedrock_non_standard_content_blocks(value: Any) -> Optional[List[Dict[str, Any]]]:
@@ -4196,17 +4262,9 @@ def _convert_tool_blocks_to_text(
             if "toolUse" in block:
                 # convert toolUse to simple text
                 tool_use = block["toolUse"]
-                tool_name = tool_use.get("name", "function")
-                tool_inputs = tool_use.get("input", {})
-
-                # format function call description
-                if tool_inputs:
-                    tool_text = (
-                        f"[Called {tool_name} with parameters: "
-                        f"{json.dumps(tool_inputs, ensure_ascii=False)}]"
-                    )
-                else:
-                    tool_text = f"[Called {tool_name}]"
+                tool_text = _tool_call_to_text(
+                    tool_use.get("name"), tool_use.get("input")
+                )
 
                 converted_message["content"].append({"text": tool_text})
 

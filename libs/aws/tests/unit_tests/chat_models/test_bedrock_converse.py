@@ -1625,39 +1625,106 @@ def test__messages_to_bedrock_drops_foreign_block_in_tool_results(
 
 @pytest.mark.parametrize("output_version", ["v0", "v1"])
 @pytest.mark.parametrize(
-    "result_content",
+    ("tool_name", "tool_input", "result_type", "result_content", "expected"),
     [
-        [
+        pytest.param(
+            "web_search",
+            {"query": "python 3.14"},
+            "web_search_tool_result",
+            [
+                {
+                    "type": "web_search_result",
+                    "url": "https://example.com/a",
+                    "title": "What's new",
+                    "encrypted_content": "abc",
+                    "page_age": None,
+                }
+            ],
+            [
+                '[Called web_search with parameters: {"query": "python 3.14"}]',
+                '[Tool output: [{"url": "https://example.com/a", '
+                '"title": "What\'s new"}]]',
+            ],
+            id="web_search",
+        ),
+        pytest.param(
+            "web_search",
+            {"query": "python 3.14"},
+            "web_search_tool_result",
+            {"type": "web_search_tool_result_error", "error_code": "unavailable"},
+            [
+                '[Called web_search with parameters: {"query": "python 3.14"}]',
+                '[Tool error: {"error_code": "unavailable"}]',
+            ],
+            id="web_search_error",
+        ),
+        pytest.param(
+            "bash_code_execution",
+            {"command": "echo 4"},
+            "bash_code_execution_tool_result",
             {
-                "type": "web_search_result",
-                "url": "https://example.com/a",
-                "title": "Example",
-                "encrypted_content": "abc",
-                "page_age": None,
-            }
-        ],
-        {"type": "web_search_tool_result_error", "error_code": "unavailable"},
+                "type": "bash_code_execution_result",
+                "stdout": "4\n",
+                "stderr": "",
+                "return_code": 0,
+                "content": [],
+            },
+            [
+                '[Called bash_code_execution with parameters: {"command": "echo 4"}]',
+                '[Tool output: {"stdout": "4\\n", "return_code": 0}]',
+            ],
+            id="bash",
+        ),
+        pytest.param(
+            "web_fetch",
+            {"url": "https://example.com/a.pdf"},
+            "web_fetch_tool_result",
+            {
+                "type": "web_fetch_result",
+                "url": "https://example.com/a.pdf",
+                "content": {
+                    "type": "document",
+                    "title": "A",
+                    "source": {
+                        "type": "base64",
+                        "media_type": "application/pdf",
+                        "data": "JVBERi0=",
+                    },
+                },
+            },
+            [
+                "[Called web_fetch with parameters: "
+                '{"url": "https://example.com/a.pdf"}]',
+                '[Tool output: {"url": "https://example.com/a.pdf", "content": '
+                '{"title": "A", "source": {"media_type": "application/pdf"}}}]',
+            ],
+            id="web_fetch_pdf",
+        ),
     ],
-    ids=["results", "error"],
 )
-def test__messages_to_bedrock_drops_foreign_server_tool_exchange(
-    output_version: str, result_content: Any
+def test__messages_to_bedrock_replays_foreign_server_tools_as_text(
+    output_version: str,
+    tool_name: str,
+    tool_input: dict[str, Any],
+    result_type: str,
+    result_content: Any,
+    expected: list[str],
 ) -> None:
-    """Another provider's server tool call and result drop; the answer survives."""
+    """Another provider's server tool call and result stay readable to the model."""
     message = AIMessage(
         content=[
             {
                 "type": "server_tool_use",
                 "id": "srvtoolu_abc",
-                "name": "web_search",
-                "input": {"query": "python 3.14"},
+                "name": tool_name,
+                "input": tool_input,
             },
             {
-                "type": "web_search_tool_result",
+                "type": result_type,
                 "tool_use_id": "srvtoolu_abc",
                 "content": result_content,
             },
-            {"type": "text", "text": "Python 3.14 is out."},
+            {"type": "text", "text": "Done."},
         ],
         response_metadata={"model_provider": "anthropic"},
     )
@@ -1672,7 +1739,7 @@ def test__messages_to_bedrock_drops_foreign_server_tool_exchange(
             }
         )
     messages: list[BaseMessage] = [
-        HumanMessage("What changed?"),
+        HumanMessage("Look this up."),
         message,
         HumanMessage("Summarize that."),
     ]
@@ -1680,10 +1747,69 @@ def test__messages_to_bedrock_drops_foreign_server_tool_exchange(
     actual_messages, _ = _messages_to_bedrock(messages)
 
     assert actual_messages == [
-        {"role": "user", "content": [{"text": "What changed?"}]},
-        {"role": "assistant", "content": [{"text": "Python 3.14 is out."}]},
+        {"role": "user", "content": [{"text": "Look this up."}]},
+        {
+            "role": "assistant",
+            "content": [*({"text": text} for text in expected), {"text": "Done."}],
+        },
         {"role": "user", "content": [{"text": "Summarize that."}]},
     ]
+
+
+def test__messages_to_bedrock_names_foreign_mcp_tool() -> None:
+    """A remote MCP call is described by its own name, not the generic one."""
+    messages: list[BaseMessage] = [
+        AIMessage(
+            content=[
+                {
+                    "type": "mcp_tool_use",
+                    "id": "mcptoolu_abc",
+                    "name": "get_weather",
+                    "server_name": "weather",
+                    "input": {"city_name": "Paris"},
+                },
+                {
+                    "type": "mcp_tool_result",
+                    "tool_use_id": "mcptoolu_abc",
+                    "is_error": False,
+                    "content": [{"type": "text", "text": "Sunny"}],
+                },
+            ],
+            response_metadata={"model_provider": "anthropic"},
+        )
+    ]
+
+    actual_messages, _ = _messages_to_bedrock(messages)
+
+    assert actual_messages[0]["content"] == [
+        {"text": '[Called get_weather with parameters: {"city_name": "Paris"}]'},
+        {"text": '[Tool output: [{"text": "Sunny"}]]'},
+    ]
+
+
+def test__messages_to_bedrock_drops_unreadable_foreign_server_tool_result(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A result with only encrypted output is dropped with a warning."""
+    messages: list[BaseMessage] = [
+        AIMessage(
+            content=[
+                {
+                    "type": "server_tool_result",
+                    "tool_call_id": "srvtoolu_abc",
+                    "status": "success",
+                    "output": {"encrypted_stdout": "abc", "stderr": ""},
+                },
+                {"type": "text", "text": "Done."},
+            ]
+        )
+    ]
+
+    with caplog.at_level("WARNING"):
+        actual_messages, _ = _messages_to_bedrock(messages)
+
+    assert actual_messages[0]["content"] == [{"text": "Done."}]
+    assert "server_tool_result" in caplog.text
 
 
 def test__lc_content_to_bedrock_rejects_foreign_server_tool_result() -> None:
