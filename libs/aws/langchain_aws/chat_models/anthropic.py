@@ -17,6 +17,7 @@ from anthropic import (
 from langchain_anthropic.chat_models import (
     AnthropicTool,
     ChatAnthropic,
+    _create_usage_metadata,
     convert_to_anthropic_tool,
 )
 from langchain_core.language_models import (
@@ -26,7 +27,7 @@ from langchain_core.language_models import (
 )
 from langchain_core.language_models.chat_models import LangSmithParams
 from langchain_core.messages import AIMessage, AIMessageChunk
-from langchain_core.messages.ai import InputTokenDetails, UsageMetadata
+from langchain_core.messages.ai import UsageMetadata
 from langchain_core.output_parsers.base import OutputParserLike
 from langchain_core.output_parsers.openai_tools import (
     JsonOutputKeyToolsParser,
@@ -435,28 +436,13 @@ class ChatAnthropicBedrock(ChatAnthropic):
         if event.type == "message_start":
             usage = getattr(event.message, "usage", None)
             if usage is not None:
-                input_token_details: dict = {
-                    "cache_read": getattr(usage, "cache_read_input_tokens", None),
-                    "cache_creation": getattr(
-                        usage, "cache_creation_input_tokens", None
-                    ),
-                }
-                input_tokens = (
-                    (getattr(usage, "input_tokens", 0) or 0)
-                    + (input_token_details["cache_read"] or 0)
-                    + (input_token_details["cache_creation"] or 0)
-                )
+                # The same reading as for `invoke`, with cache writes split by TTL.
+                start_usage = _create_usage_metadata(usage)
                 msg.usage_metadata = UsageMetadata(
-                    input_tokens=input_tokens,
+                    input_tokens=start_usage["input_tokens"],
                     output_tokens=0,
-                    total_tokens=input_tokens,
-                    input_token_details=InputTokenDetails(
-                        **{
-                            k: v
-                            for k, v in input_token_details.items()
-                            if v is not None
-                        },
-                    ),
+                    total_tokens=start_usage["input_tokens"],
+                    input_token_details=start_usage["input_token_details"],
                 )
         elif event.type == "message_delta" and msg.usage_metadata is not None:
             output_tokens = msg.usage_metadata.get("output_tokens", 0)
