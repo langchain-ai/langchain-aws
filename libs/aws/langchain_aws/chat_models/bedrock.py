@@ -461,15 +461,15 @@ def _merge_messages(
             ):
                 curr = HumanMessage(curr.content)  # type: ignore[misc]
             else:
-                curr = HumanMessage(  # type: ignore[misc]
-                    [
-                        {
-                            "type": "tool_result",
-                            "content": curr.content,
-                            "tool_use_id": curr.tool_call_id,
-                        }
-                    ]
-                )
+                tool_result: Dict[str, Any] = {
+                    "type": "tool_result",
+                    "content": curr.content,
+                    "tool_use_id": curr.tool_call_id,
+                }
+                # Tell the model the tool failed, as the Anthropic API expects.
+                if curr.status == "error":
+                    tool_result["is_error"] = True
+                curr = HumanMessage([tool_result])  # type: ignore[misc]
         last = merged[-1] if merged else None
         if last is not None and any(
             all(isinstance(m, c) for m in (curr, last))
@@ -624,14 +624,17 @@ def _format_anthropic_messages(
                                 else:
                                     # Keep other items as is
                                     processed_list.append(list_item)
-                            # Add processed list to tool_result
-                            tool_blocks.append(
-                                {
-                                    "type": "tool_result",
-                                    "tool_use_id": item.get("tool_use_id"),
-                                    "content": processed_list,
-                                }
-                            )
+                            # Add processed list to tool_result, keeping the
+                            # error flag and cache breakpoint of the original.
+                            processed_tool_result: Dict[str, Any] = {
+                                "type": "tool_result",
+                                "tool_use_id": item.get("tool_use_id"),
+                                "content": processed_list,
+                            }
+                            for key in ("is_error", "cache_control"):
+                                if item.get(key) is not None:
+                                    processed_tool_result[key] = item[key]
+                            tool_blocks.append(processed_tool_result)
                         else:
                             # For other content types, keep as is
                             tool_blocks.append(item)
