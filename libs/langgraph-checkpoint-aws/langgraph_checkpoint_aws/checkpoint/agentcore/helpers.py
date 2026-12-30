@@ -19,6 +19,7 @@ from botocore.config import Config
 from botocore.exceptions import ClientError
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langgraph.checkpoint.base import (
+    WRITES_IDX_MAP,
     Checkpoint,
     CheckpointMetadata,
     CheckpointTuple,
@@ -587,9 +588,23 @@ class EventProcessor:
         config: CheckpointerConfig,
     ) -> CheckpointTuple:
         """Build a CheckpointTuple from processed data."""
-        # Build pending writes
+        # Sort pending writes by (task_path, task_id, idx) to match
+        # langgraph.checkpoint.base.writes_sort_key
+        sorted_writes = [
+            write
+            for _, write in sorted(
+                enumerate(writes),
+                key=lambda item: (
+                    item[1].task_path,
+                    item[1].task_id,
+                    item[1].idx
+                    if item[1].idx is not None
+                    else WRITES_IDX_MAP.get(item[1].channel, item[0]),
+                ),
+            )
+        ]
         pending_writes = [
-            (write.task_id, write.channel, write.value) for write in writes
+            (write.task_id, write.channel, write.value) for write in sorted_writes
         ]
         # Check if there are interrupts in pending writes
         has_interrupts = pending_writes and any(

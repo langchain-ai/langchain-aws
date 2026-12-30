@@ -5,7 +5,7 @@ import json
 from collections import defaultdict
 from collections.abc import Iterator
 from copy import deepcopy
-from typing import Any
+from typing import Annotated, Any, Literal, TypedDict
 from unittest.mock import patch
 
 import pytest
@@ -15,6 +15,7 @@ from botocore.stub import Stubber
 from botocore.validate import validate_parameters
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.runnables import RunnableConfig
+from langgraph.channels.delta import DeltaChannel
 from langgraph.checkpoint.base import Checkpoint, CheckpointMetadata
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.types import Command, interrupt
@@ -25,9 +26,13 @@ from langgraph_checkpoint_aws.checkpoint.agentcore.constants import (
     EventNotFoundError,
     InvalidConfigError,
 )
-from langgraph_checkpoint_aws.checkpoint.agentcore.helpers import EventReadResult
+from langgraph_checkpoint_aws.checkpoint.agentcore.helpers import (
+    EventProcessor,
+    EventReadResult,
+)
 from langgraph_checkpoint_aws.checkpoint.agentcore.models import (
     ChannelDataEvent,
+    CheckpointerConfig,
     CheckpointEvent,
     WriteItem,
     WritesEvent,
@@ -1061,3 +1066,72 @@ def test_chunk_timestamps_precede_the_commit_and_are_deterministic(
     retried = [params for op, params in service.calls if op == "CreateEvent"]
     assert [p["clientToken"] for p in retried] == [p["clientToken"] for p in creates]
     assert [p["eventTimestamp"] for p in retried] == stamps
+
+
+def _append_delta(state: list[str], writes: Any) -> list[str]:
+    return [*state, *(item for write in writes for item in write)]
+
+
+class _DeltaState(TypedDict):
+    items: Annotated[list[str], DeltaChannel(_append_delta)]
+
+
+@pytest.mark.parametrize("checkpoint_format", ["legacy", "snapshot"])
+@pytest.mark.parametrize("durability", ["sync", "exit"])
+def test_delta_channel_restores_in_task_order(
+    service: EventService,
+    checkpoint_format: Literal["legacy", "snapshot"],
+    durability: Literal["sync", "exit"],
+) -> None:
+    builder = StateGraph(_DeltaState)
+    builder.add_node("b", lambda state: {"items": ["b"]})
+    builder.add_node("a", lambda state: {"items": ["a"]})
+    builder.add_node("last", lambda state: {"items": ["last"]})
+    builder.add_edge(START, "b")
+    builder.add_edge(START, "a")
+    builder.add_edge(["a", "b"], "last")
+
+    saver = AgentCoreMemorySaver(MEMORY_ID, checkpoint_format=checkpoint_format)
+    graph = builder.compile(checkpointer=saver)
+    cfg = config(thread_id=f"delta-{checkpoint_format}-{durability}")
+
+    live = graph.invoke({"items": ["u"]}, cfg, durability=durability)
+    restored = graph.get_state(cfg).values["items"]
+
+    assert live["items"] == ["u", "a", "b", "last"]
+    assert restored == live["items"]
+
+
+def test_pending_writes_sorted_by_task_path_task_id_and_idx() -> None:
+    cp_event = CheckpointEvent(
+        checkpoint_id="cp-1",
+        checkpoint_data=dict(checkpoint(1)),
+        metadata=dict(metadata(1)),
+        thread_id=THREAD_ID,
+    )
+    cp_config = CheckpointerConfig(thread_id=THREAD_ID, actor_id=ACTOR_ID)
+
+    # Reverse / out-of-order writes including explicit idx and legacy idx=None
+    writes = [
+        WriteItem(task_id="t1", channel="c1", value="second", task_path="b", idx=1),
+        WriteItem(task_id="t1", channel="c0", value="first", task_path="b", idx=0),
+        WriteItem(
+            task_id="t1", channel="__interrupt__", value="int", task_path="b", idx=-3
+        ),
+        WriteItem(task_id="t2", channel="x", value="a-t2", task_path="a"),
+        WriteItem(task_id="t1", channel="x", value="a-t1-0", task_path="a"),
+        WriteItem(task_id="t1", channel="y", value="a-t1-1", task_path="a"),
+        WriteItem(task_id="t1", channel="__resume__", value="res", task_path="a"),
+    ]
+
+    result = EventProcessor.build_checkpoint_tuple(cp_event, writes, {}, cp_config)
+
+    assert result.pending_writes == [
+        ("t1", "__resume__", "res"),
+        ("t1", "x", "a-t1-0"),
+        ("t1", "y", "a-t1-1"),
+        ("t2", "x", "a-t2"),
+        ("t1", "__interrupt__", "int"),
+        ("t1", "c0", "first"),
+        ("t1", "c1", "second"),
+    ]
