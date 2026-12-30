@@ -9,7 +9,7 @@ license = {text = "MIT"}
 readme = "README.md"
 authors = []
 
-version = "1.10.4"
+version = "1.10.6"
 requires-python = ">=3.11"
 dependencies = [
     "langchain-core>=1.9.1",

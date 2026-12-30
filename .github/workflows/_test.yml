@@ -38,7 +38,7 @@ jobs:
         shell: bash
         run: |
           MIN_PY=$(grep -oP 'requires-python\s*=\s*">=\K[0-9]+\.[0-9]+' pyproject.toml || echo "3.0")
-          CUR_PY=$(python3 -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')")
+          CUR_PY="${{ matrix.python-version }}"
           if python3 -c "exit(0 if tuple(map(int,'$CUR_PY'.split('.'))) >= tuple(map(int,'$MIN_PY'.split('.'))) else 1)"; then
             echo "skip=false" >> "$GITHUB_OUTPUT"
           else

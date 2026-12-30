@@ -152,7 +152,7 @@ class DocumentAttributeValue(BaseModel, extra="allow"):  # type: ignore[call-arg
         """
         if self.DateValue:
             return self.DateValue
-        if self.LongValue:
+        if self.LongValue is not None:
             return self.LongValue
         if self.StringListValue:
             return self.StringListValue
