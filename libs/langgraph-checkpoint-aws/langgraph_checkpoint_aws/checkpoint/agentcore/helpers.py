@@ -587,9 +587,12 @@ class EventProcessor:
         config: CheckpointerConfig,
     ) -> CheckpointTuple:
         """Build a CheckpointTuple from processed data."""
-        # Build pending writes
+        # Events arrive in storage order, but LangGraph replays pending writes in
+        # (task_path, task_id, idx) order. The sort is stable, so writes within a
+        # task keep their order.
         pending_writes = [
-            (write.task_id, write.channel, write.value) for write in writes
+            (write.task_id, write.channel, write.value)
+            for write in sorted(writes, key=lambda w: (w.task_path, w.task_id))
         ]
         # Check if there are interrupts in pending writes
         has_interrupts = pending_writes and any(
