@@ -1642,7 +1642,7 @@ def test__messages_to_bedrock_drops_foreign_block_in_tool_results(
             ],
             [
                 '[Called web_search with parameters: {"query": "python 3.14"}]',
-                '[Tool output: [{"url": "https://example.com/a", '
+                '[Tool output from web_search: [{"url": "https://example.com/a", '
                 '"title": "What\'s new"}]]',
             ],
             id="web_search",
@@ -1654,7 +1654,7 @@ def test__messages_to_bedrock_drops_foreign_block_in_tool_results(
             {"type": "web_search_tool_result_error", "error_code": "unavailable"},
             [
                 '[Called web_search with parameters: {"query": "python 3.14"}]',
-                '[Tool error: {"error_code": "unavailable"}]',
+                '[Tool error from web_search: {"error_code": "unavailable"}]',
             ],
             id="web_search_error",
         ),
@@ -1671,7 +1671,8 @@ def test__messages_to_bedrock_drops_foreign_block_in_tool_results(
             },
             [
                 '[Called bash_code_execution with parameters: {"command": "echo 4"}]',
-                '[Tool output: {"stdout": "4\\n", "return_code": 0}]',
+                '[Tool output from bash_code_execution: {"stdout": "4\\n", '
+                '"return_code": 0}]',
             ],
             id="bash",
         ),
@@ -1695,7 +1696,8 @@ def test__messages_to_bedrock_drops_foreign_block_in_tool_results(
             [
                 "[Called web_fetch with parameters: "
                 '{"url": "https://example.com/a.pdf"}]',
-                '[Tool output: {"url": "https://example.com/a.pdf", "content": '
+                '[Tool output from web_fetch: {"url": "https://example.com/a.pdf", '
+                '"content": '
                 '{"title": "A", "source": {"media_type": "application/pdf"}}}]',
             ],
             id="web_fetch_pdf",
@@ -1710,7 +1712,8 @@ def test__messages_to_bedrock_replays_foreign_server_tools_as_text(
     result_content: Any,
     expected: list[str],
 ) -> None:
-    """Another provider's server tool call and result stay readable to the model."""
+    """Another provider's server tool call stays put; its result joins the user turn."""
+    expected_call, expected_result = expected
     message = AIMessage(
         content=[
             {
@@ -1750,9 +1753,12 @@ def test__messages_to_bedrock_replays_foreign_server_tools_as_text(
         {"role": "user", "content": [{"text": "Look this up."}]},
         {
             "role": "assistant",
-            "content": [*({"text": text} for text in expected), {"text": "Done."}],
+            "content": [{"text": expected_call}, {"text": "Done."}],
         },
-        {"role": "user", "content": [{"text": "Summarize that."}]},
+        {
+            "role": "user",
+            "content": [{"text": expected_result}, {"text": "Summarize that."}],
+        },
     ]
 
 
@@ -1783,7 +1789,73 @@ def test__messages_to_bedrock_names_foreign_mcp_tool() -> None:
 
     assert actual_messages[0]["content"] == [
         {"text": '[Called get_weather with parameters: {"city_name": "Paris"}]'},
-        {"text": '[Tool output: [{"text": "Sunny"}]]'},
+    ]
+    assert actual_messages[1] == {
+        "role": "user",
+        "content": [{"text": '[Tool output from get_weather: [{"text": "Sunny"}]]'}],
+    }
+
+
+def test__messages_to_bedrock_orders_foreign_result_after_tool_results() -> None:
+    """Bedrock requires a turn's `toolResult` blocks before any other content."""
+    messages: list[BaseMessage] = [
+        HumanMessage("Weather in the capital of France?"),
+        AIMessage(
+            content=[
+                {
+                    "type": "server_tool_call",
+                    "id": "srvtoolu_abc",
+                    "name": "web_search",
+                    "args": {"query": "capital of France"},
+                },
+                {
+                    "type": "server_tool_result",
+                    "tool_call_id": "srvtoolu_abc",
+                    "status": "success",
+                    "output": "Paris",
+                },
+                {
+                    "type": "tool_use",
+                    "id": "toolu_1",
+                    "name": "get_weather",
+                    "input": {"city": "Paris"},
+                },
+            ],
+            tool_calls=[
+                {"id": "toolu_1", "name": "get_weather", "args": {"city": "Paris"}}
+            ],
+        ),
+        ToolMessage("Sunny", tool_call_id="toolu_1"),
+        AIMessage("It is sunny."),
+    ]
+
+    actual_messages, _ = _messages_to_bedrock(messages)
+
+    assert [message["role"] for message in actual_messages] == [
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+    ]
+    assert actual_messages[1]["content"] == [
+        {"text": '[Called web_search with parameters: {"query": "capital of France"}]'},
+        {
+            "toolUse": {
+                "toolUseId": "toolu_1",
+                "name": "get_weather",
+                "input": {"city": "Paris"},
+            }
+        },
+    ]
+    assert actual_messages[2]["content"] == [
+        {
+            "toolResult": {
+                "toolUseId": "toolu_1",
+                "content": [{"text": "Sunny"}],
+                "status": "success",
+            }
+        },
+        {"text": "[Tool output from web_search: Paris]"},
     ]
 
 

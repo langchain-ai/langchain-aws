@@ -2694,19 +2694,29 @@ def _messages_to_bedrock(
         bedrock_system.extend(sys_param_to_bedrock)
 
     fallback_document_names: Dict[str, int] = {}
+    # Other providers' server tool results, waiting for the user turn that follows.
+    pending_results: List[Dict[str, Any]] = []
     for msg_idx, msg in enumerate(messages):
+        msg_content = msg.content
+        if isinstance(msg, AIMessage):
+            _append_to_user_turn(bedrock_messages, pending_results)
+            msg_content, pending_results = _split_foreign_server_tool_results(
+                msg_content
+            )
         # Dropping is scoped to assistant turns: that is where replayed
         # cross-provider history shows up, and where a rejected block would
         # otherwise fail a request the caller cannot repair. Other roles keep
         # raising, so a block this module simply does not handle yet stays a
         # loud bug rather than silently vanishing from the prompt.
         content = _lc_content_to_bedrock(
-            msg.content,
+            msg_content,
             drop_unsupported=isinstance(msg, AIMessage),
             model_id=model_id,
             fallback_document_names=fallback_document_names,
         )
         if isinstance(msg, HumanMessage):
+            _append_to_user_turn(bedrock_messages, pending_results)
+            pending_results = []
             # If there's a human, tool, human message sequence, the
             # tool message will be merged with the first human message, so the second
             # human message will now be preceded by a human message and should also
@@ -2745,6 +2755,8 @@ def _messages_to_bedrock(
                 and _next_non_system_is_ai(messages, msg_idx)
                 and all(set(block) <= {"text", "cachePoint"} for block in content)
             ):
+                _append_to_user_turn(bedrock_messages, pending_results)
+                pending_results = []
                 bedrock_messages.append({"role": "system", "content": content})
             else:
                 if mid_conversation_system_messages:
@@ -2790,6 +2802,7 @@ def _messages_to_bedrock(
         else:
             raise ValueError(f"Unsupported message type {type(msg)}")
 
+    _append_to_user_turn(bedrock_messages, pending_results)
     if not bedrock_messages:
         bedrock_messages.append({"role": "user", "content": [{"text": EMPTY_CONTENT}]})
     _make_tool_use_names_valid(bedrock_messages)
@@ -3335,10 +3348,8 @@ def _lc_content_to_bedrock(
         content = [{"type": "text", "text": EMPTY_CONTENT}]
 
     bedrock_content: List[Dict[str, Any]] = []
-    # Tool arguments and results use the tool's own field names.
-    for block in _snake_to_camel_keys(
-        content, excluded_keys={"input", "args", "json", "output"}
-    ):
+    # Tool arguments and JSON results use the tool's own field names.
+    for block in _snake_to_camel_keys(content, excluded_keys={"input", "args", "json"}):
         if isinstance(block, str):
             bedrock_content.append({"text": block})
         # Assume block is already in bedrock format.
@@ -3510,22 +3521,17 @@ def _lc_content_to_bedrock(
                     }
                 }
             )
-        # Another provider's server tool exchange, as normalized by langchain-core.
-        # Bedrock has no equivalent, so replay what is readable as text.
+        # Another provider's server tool call, as normalized by langchain-core.
+        # Bedrock has no equivalent, so replay it as text. Its result is moved to
+        # the next user turn (see `_split_foreign_server_tool_results`).
         elif drop_unsupported and block["type"] == "server_tool_call":
-            name = (block.get("extras") or {}).get("toolName") or block.get("name")
             bedrock_content.append(
-                {"text": _tool_call_to_text(name, block.get("args") or {})}
+                {
+                    "text": _tool_call_to_text(
+                        _server_tool_name(block), block.get("args")
+                    )
+                }
             )
-        elif (
-            drop_unsupported
-            and block["type"] == "server_tool_result"
-            and "toolUseId" not in block
-        ):
-            if result_text := _server_tool_result_to_text(block):
-                bedrock_content.append({"text": result_text})
-            else:
-                _log_dropped_block(block)
         # Bedrock's own server tools use the same toolResult format as regular tools.
         elif block["type"] == "tool_result" or (
             block["type"] == "server_tool_result" and "toolUseId" in block
@@ -3609,7 +3615,65 @@ def _tool_call_to_text(name: Optional[str], args: Any) -> str:
     return f"[Called {name} with parameters: {args_json}]"
 
 
-def _server_tool_result_to_text(block: Dict[str, Any]) -> Optional[str]:
+def _server_tool_name(block: Dict[str, Any]) -> Optional[str]:
+    """Return a `server_tool_call`'s tool name, preferring a remote MCP tool's own."""
+    extras = block.get("extras") or {}
+    return extras.get("tool_name") or extras.get("toolName") or block.get("name")
+
+
+def _split_foreign_server_tool_results(
+    content: Union[str, List[Union[str, Dict[str, Any]]]],
+) -> Tuple[Union[str, List[Union[str, Dict[str, Any]]]], List[Dict[str, Any]]]:
+    """Separate another provider's server tool results from assistant content.
+
+    These results hold outside content, such as web pages. Left in the assistant
+    turn as text, they would read as the model's own words, so the caller sends
+    them in the next user turn, where regular tool results go.
+
+    Returns:
+        The remaining assistant content, and the results as Converse text blocks.
+    """
+    if isinstance(content, str):
+        return content, []
+
+    kept: List[Union[str, Dict[str, Any]]] = []
+    results: List[Dict[str, Any]] = []
+    tool_names: Dict[str, Optional[str]] = {}
+    for block in content:
+        if isinstance(block, dict) and block.get("type") == "server_tool_call":
+            tool_names[block.get("id", "")] = _server_tool_name(block)
+        # langchain-core's normalized results have `tool_call_id`; Bedrock's own
+        # have `tool_use_id` and stay in place.
+        if (
+            isinstance(block, str)
+            or block.get("type") != "server_tool_result"
+            or "tool_call_id" not in block
+        ):
+            kept.append(block)
+        elif text := _server_tool_result_to_text(
+            block, tool_names.get(block["tool_call_id"])
+        ):
+            results.append({"text": text})
+        else:
+            _log_dropped_block(block)
+    return kept, results
+
+
+def _append_to_user_turn(
+    bedrock_messages: List[Dict[str, Any]], blocks: List[Dict[str, Any]]
+) -> None:
+    """Add `blocks` to the latest user turn, starting one if needed."""
+    if not blocks:
+        return
+    if bedrock_messages and bedrock_messages[-1]["role"] == "user":
+        bedrock_messages[-1]["content"].extend(blocks)
+    else:
+        bedrock_messages.append({"role": "user", "content": list(blocks)})
+
+
+def _server_tool_result_to_text(
+    block: Dict[str, Any], tool_name: Optional[str]
+) -> Optional[str]:
     """Describe another provider's server tool result as text.
 
     Returns `None` when the result holds nothing a model could read.
@@ -3620,7 +3684,8 @@ def _server_tool_result_to_text(block: Dict[str, Any]) -> Optional[str]:
     if not isinstance(output, str):
         output = json.dumps(output, ensure_ascii=False, default=str)
     label = "Tool error" if block.get("status") == "error" else "Tool output"
-    return f"[{label}: {output}]"
+    source = f" from {tool_name}" if tool_name else ""
+    return f"[{label}{source}: {output}]"
 
 
 def _readable_tool_output(value: Any) -> Any:
