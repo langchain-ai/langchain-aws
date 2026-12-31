@@ -356,7 +356,7 @@ class AmazonS3Vectors(VectorStore):
             batch_size: Batch size for get_vectors.
 
         Returns:
-            List of `Document` objects.
+            List of `Document` objects. IDs not found in the index are skipped.
 
         """
 
@@ -372,17 +372,14 @@ class AmazonS3Vectors(VectorStore):
                 returnMetadata=True,
             )
             vector_map = {vector["key"]: vector for vector in response["vectors"]}
-            for id_ in ids[i : i + batch_size]:
-                if id_ not in vector_map:
-                    error_msg = f"Id '{id_}' not found in vector store."
-                    raise ValueError(error_msg)
-            has_duplicated_id = len(vector_map) < len(ids[i : i + batch_size])
+            found_ids = [id_ for id_ in ids[i : i + batch_size] if id_ in vector_map]
+            has_duplicated_id = len(vector_map) < len(found_ids)
             docs.extend(
                 [
                     self._create_document(
                         vector_map[id_], deepcopy_metadata=has_duplicated_id
                     )
-                    for id_ in ids[i : i + batch_size]
+                    for id_ in found_ids
                 ]
             )
         return docs

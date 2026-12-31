@@ -285,21 +285,26 @@ def test_get_by_ids(vector_store) -> None:
     )
 
 
-def test_get_by_ids_invalid(vector_store) -> None:
+def test_get_by_ids_skips_missing(vector_store) -> None:
     vector_store.client.get_vectors.return_value = {
         "vectors": [
             {
                 "key": "id1",
                 "metadata": {"_page_content": "text1", "key1": "value1"},
             },
-            {
-                "key": "id2",
-                "metadata": {"_page_content": "text2", "key2": "value2"},
-            },
         ]
     }
-    with pytest.raises(ValueError):
-        vector_store.get_by_ids(["id42"])
+    docs = vector_store.get_by_ids(["id1", "id42", "id1"])
+    assert docs == [
+        Document("text1", id="id1", metadata={"key1": "value1"}),
+        Document("text1", id="id1", metadata={"key1": "value1"}),
+    ]
+    assert id(docs[0].metadata) != id(docs[1].metadata)
+
+
+def test_get_by_ids_all_missing(vector_store) -> None:
+    vector_store.client.get_vectors.return_value = {"vectors": []}
+    assert vector_store.get_by_ids(["id42", "id43"]) == []
 
 
 def test_get_by_ids_empty(vector_store) -> None:
