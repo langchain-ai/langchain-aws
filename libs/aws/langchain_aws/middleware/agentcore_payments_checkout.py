@@ -13,7 +13,6 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from langchain_core._api import deprecated
-from langchain_core._api.beta_decorator import beta
 
 try:
     from bedrock_agentcore.payments.constants import (
@@ -260,12 +259,8 @@ def _make_payment_manager(
         raise RuntimeError(msg) from e
 
 
-@beta()
 class AgentCorePaymentsCheckoutMiddleware(AgentMiddleware):
     """Middleware that lets a LangChain agent take card payments through AgentCore.
-
-    !!! warning "Beta"
-        This class is in beta. Its interface may change in a future release.
 
     Registers two tools: ``create_checkout`` and ``get_payment_intent``. The agent needs
     a checkpointer, because the run pauses while the buyer pays: ``create_checkout``
@@ -416,12 +411,8 @@ class AgentCorePaymentsCheckoutMiddleware(AgentMiddleware):
         )
 
 
-@beta()
 class AgentCorePaymentsCheckoutBackend:
     """Approve, start, authorize and capture checkout payments from your backend.
-
-    !!! warning "Beta"
-        This class is in beta. Its interface may change in a future release.
 
     Initiating, authorizing and capturing move money, and whoever can create a buyer
     approval URL can approve the payment without the buyer, so these calls are not

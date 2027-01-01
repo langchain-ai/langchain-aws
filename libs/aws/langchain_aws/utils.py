@@ -583,13 +583,19 @@ def forced_tool_choice_unsupported(model: str) -> bool:
             "claude-fable-5-1",
             "claude-fable-5-2",
             "claude-opus-5-5",
+            "claude-opus-5-6",
             "claude-sonnet-5-5",
+            "claude-sonnet-5-6",
         )
     )
 
 
 def thinking_forced_tool_use_unsupported(model: str) -> bool:
-    """Check if the model rejects or ignores forced tool use with thinking enabled."""
+    """Check if the model rejects or ignores forced tool use with thinking enabled.
+
+    Claude Haiku 5 accepts forced tool use with thinking enabled, but then answers
+    without thinking.
+    """
     if "claude-opus-4-8" in model:
         return False
     return any(
@@ -599,6 +605,7 @@ def thinking_forced_tool_use_unsupported(model: str) -> bool:
             "claude-sonnet-4",
             "claude-opus-4",
             "claude-haiku-4",
+            "claude-haiku-5",
             "deepseek.v3",
         )
     )

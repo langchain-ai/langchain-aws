@@ -1,6 +1,9 @@
 # type:ignore
 
+import asyncio
 import json
+import threading
+from collections.abc import Iterator
 from typing import AsyncGenerator, Dict, Optional
 from unittest.mock import MagicMock, patch
 
@@ -1368,6 +1371,54 @@ async def test_astream_request_format_error_points_to_converse() -> None:
 
 
 @pytest.mark.asyncio
+async def test_astream_reads_body_off_event_loop() -> None:
+    loop_thread = threading.get_ident()
+
+    def events() -> Iterator[dict[str, dict[str, bytes]]]:
+        for event in MOCK_STREAMING_RESPONSE_ANTHROPIC:
+            assert threading.get_ident() != loop_thread
+            yield event
+
+    client = MagicMock()
+    client.invoke_model_with_response_stream.return_value = {"body": events()}
+    llm = BedrockLLM(client=client, model="anthropic.claude-v2", region="us-west-2")
+
+    assert [chunk async for chunk in llm.astream("Hello")] == ["Thank", " you."]
+
+
+@pytest.mark.asyncio
+async def test_astream_cancellation_waits_for_body_read() -> None:
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    release = threading.Event()
+    order: list[str] = []
+
+    def events() -> Iterator[dict[str, dict[str, bytes]]]:
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(timeout=5)
+        order.append("read")
+        yield from MOCK_STREAMING_RESPONSE_ANTHROPIC
+
+    body = MagicMock()
+    body.__iter__.return_value = events()
+    body.close.side_effect = lambda: order.append("close")
+    client = MagicMock()
+    client.invoke_model_with_response_stream.return_value = {"body": body}
+    llm = BedrockLLM(client=client, model="anthropic.claude-v2", region="us-west-2")
+
+    task = asyncio.ensure_future(anext(llm.astream("Hello")))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        task.cancel()
+        await asyncio.sleep(0)
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert order == ["read", "close"]
+
+
+@pytest.mark.asyncio
 async def test_astream_closes_response_body(
     anthropic_streaming_response_with_close,
 ) -> None:
@@ -1655,6 +1706,45 @@ async def test_aprepare_output_stream_keeps_last_chunk_and_usage(
 
 
 @pytest.mark.parametrize(
+    "provider, last_event",
+    [
+        (
+            "meta",
+            {
+                "generation": " world",
+                "stop_reason": "length",
+                "amazon-bedrock-invocationMetrics": _USAGE,
+            },
+        ),
+        (
+            "mistral",
+            {
+                "outputs": [{"text": " world", "stop_reason": "length"}],
+                "amazon-bedrock-invocationMetrics": _USAGE,
+            },
+        ),
+    ],
+)
+def test_prepare_output_stream_length_keeps_usage(
+    provider: str, last_event: dict
+) -> None:
+    """A stream cut off at the token limit still reports usage."""
+    chunks = list(
+        LLMInputOutputAdapter.prepare_output_stream(
+            provider, {"body": _stream_events(last_event)}
+        )
+    )
+
+    assert "".join(c.text for c in chunks) == " world"
+    assert chunks[-1].generation_info["usage_metadata"] == {
+        "input_tokens": 5,
+        "output_tokens": 3,
+        "total_tokens": 8,
+        "input_token_details": {"cache_creation": 0, "cache_read": 0},
+    }
+
+
+@pytest.mark.parametrize(
     "error_type, code",
     [
         ("overloaded_error", "serviceUnavailableException"),
@@ -1729,3 +1819,74 @@ def test_stream_closes_response_body_on_error_event() -> None:
             )
         )
     mock_body.close.assert_called_once()
+
+
+_CUT_OFF_ANTHROPIC_STREAM = _stream_events(
+    {"type": "message_start", "message": {"usage": {"input_tokens": 3}}},
+    {
+        "type": "content_block_delta",
+        "index": 0,
+        "delta": {"type": "text_delta", "text": "The deploy fail"},
+    },
+)
+
+
+def test_prepare_output_stream_raises_without_message_stop() -> None:
+    chunks = []
+    with pytest.raises(ConnectionError, match="missing message_stop"):
+        for chunk in LLMInputOutputAdapter.prepare_output_stream(
+            "anthropic", {"body": list(_CUT_OFF_ANTHROPIC_STREAM)}, messages_api=True
+        ):
+            chunks.append(chunk)
+    # The partial deltas are still streamed before the error is raised.
+    assert "".join(c.text for c in chunks) == "The deploy fail"
+
+
+@pytest.mark.asyncio
+async def test_aprepare_output_stream_raises_without_message_stop() -> None:
+    with pytest.raises(ConnectionError, match="missing message_stop"):
+        async for _ in LLMInputOutputAdapter.aprepare_output_stream(
+            "anthropic", {"body": list(_CUT_OFF_ANTHROPIC_STREAM)}, messages_api=True
+        ):
+            pass
+
+
+def test_chat_bedrock_streaming_invoke_raises_on_cut_off_tool_call() -> None:
+    from langchain_aws import ChatBedrock
+
+    events = _stream_events(
+        {"type": "message_start", "message": {"usage": {"input_tokens": 3}}},
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {
+                "type": "tool_use",
+                "id": "toolu_1",
+                "name": "write_file",
+                "input": {},
+            },
+        },
+        {
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {
+                "type": "input_json_delta",
+                "partial_json": '{"path": "a.yaml", "content": "replicas: 3\\npo',
+            },
+        },
+    )
+    mock_client = MagicMock()
+    mock_client.invoke_model_with_response_stream.return_value = {"body": list(events)}
+    llm = ChatBedrock(
+        client=mock_client,
+        model="us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        region="us-west-2",
+        streaming=True,
+    )
+
+    def write_file(path: str, content: str) -> str:
+        """Write a file."""
+        return "ok"
+
+    with pytest.raises(ConnectionError, match="missing message_stop"):
+        llm.bind_tools([write_file]).invoke("Write the config")

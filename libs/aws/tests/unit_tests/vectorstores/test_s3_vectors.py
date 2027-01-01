@@ -673,3 +673,34 @@ async def test_retriever_text_search_types_async(
 def test_retriever_rejects_unknown_search_type(vector_store) -> None:
     with pytest.raises(ValueError, match="not allowed"):
         vector_store.as_retriever(search_type="keyword")
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        "similarity_search",
+        "similarity_search_with_score",
+        "hybrid_search_with_score",
+        "full_text_search_with_score",
+    ],
+)
+def test_search_reads_all_pages(vector_store, method) -> None:
+    def vector(key: str) -> dict:
+        return {
+            "key": key,
+            "distance": 0.1,
+            "metadata": {"_page_content": f"text {key}"},
+        }
+
+    vector_store.client.query_vectors.side_effect = [
+        {"vectors": [vector("1"), vector("2")], "nextToken": "page-2"},
+        {"vectors": [vector("3")]},
+    ]
+
+    results = getattr(vector_store, method)("query", k=3, filter={"genre": "family"})
+
+    docs = [r[0] if isinstance(r, tuple) else r for r in results]
+    assert [doc.id for doc in docs] == ["1", "2", "3"]
+    first, second = vector_store.client.query_vectors.call_args_list
+    assert "nextToken" not in first.kwargs
+    assert second.kwargs == {**first.kwargs, "nextToken": "page-2"}

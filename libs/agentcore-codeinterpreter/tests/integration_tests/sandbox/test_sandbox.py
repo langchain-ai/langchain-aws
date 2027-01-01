@@ -240,3 +240,55 @@ class TestAgentCoreSandboxEndedSession:
 
         with _ended_sandbox():
             pass
+
+
+@pytest.mark.skipif(
+    not os.environ.get("AWS_DEFAULT_REGION") and not os.environ.get("AWS_REGION"),
+    reason=_SKIP_REASON,
+)
+class TestAgentCoreSandboxTimeout:
+    """The sandbox's ``timeout`` stops commands that never finish."""
+
+    def test_command_without_timeout_stops_at_sandbox_timeout(self) -> None:
+        with AgentCoreSandbox.create(
+            region=os.environ.get(
+                "AWS_REGION", os.environ.get("AWS_DEFAULT_REGION", "us-west-2")
+            ),
+            timeout=5,
+        ) as sandbox:
+            result = sandbox.execute("sudo true")
+            assert result.exit_code == 124
+            assert "timed out after 5 seconds" in result.output
+            assert sandbox.execute("echo after").exit_code == 0
+
+    def test_zero_timeout_runs_without_limit(self) -> None:
+        with AgentCoreSandbox.create(
+            region=os.environ.get(
+                "AWS_REGION", os.environ.get("AWS_DEFAULT_REGION", "us-west-2")
+            ),
+            timeout=1,
+        ) as sandbox:
+            result = sandbox.execute("sleep 3; echo done", timeout=0)
+            assert result.exit_code == 0
+            assert "done" in result.output
+
+
+class TestAgentCoreSandboxCancel:
+    """A cancelled ``aexecute`` stops its command in the sandbox."""
+
+    def test_cancelled_aexecute_stops_command(self, sandbox: AgentCoreSandbox) -> None:
+        rows = "/tmp/cancel-rows"
+        loop = f"(while true; do echo row >> {rows}; sleep 0.2; done) & wait"
+
+        async def run() -> str:
+            call = asyncio.ensure_future(sandbox.aexecute(loop, timeout=0))
+            await asyncio.sleep(2)
+            call.cancel()
+            await asyncio.wait({call})
+            assert call.cancelled()
+            result = await sandbox.aexecute(f"wc -l < {rows}; sleep 1; wc -l < {rows}")
+            return result.output
+
+        before, after = asyncio.run(run()).split()
+        assert int(before) > 0
+        assert before == after

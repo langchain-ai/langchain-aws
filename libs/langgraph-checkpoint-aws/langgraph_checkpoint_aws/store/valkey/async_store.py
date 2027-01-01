@@ -28,7 +28,11 @@ from valkey import Valkey
 from valkey.connection import ConnectionPool
 
 from ...checkpoint.valkey.utils import aset_client_info, aset_client_name
-from .base import BaseValkeyStore, ValkeyIndexConfig
+from .base import (
+    BaseValkeyStore,
+    ValkeyIndexConfig,
+    _list_namespaces_scan_pattern,
+)
 from .constants import SCAN_COUNT_BATCH_SIZE
 from .document_utils import DocumentProcessor, FilterProcessor, ScoreCalculator
 from .exceptions import EmbeddingGenerationError
@@ -491,17 +495,8 @@ class AsyncValkeyStore(BaseValkeyStore):
     async def _handle_list_async(self, op: ListNamespacesOp) -> list[tuple[str, ...]]:
         """Handle list namespaces operation asynchronously."""
         try:
-            # Build patterns based on match conditions with langgraph: prefix
-            patterns = ["langgraph:*"]  # Default pattern with prefix
-
-            if op.match_conditions:
-                patterns = []
-                for condition in op.match_conditions:
-                    path = "/".join(str(p) for p in condition.path)
-                    if condition.match_type == "prefix":
-                        patterns.append(f"langgraph:{path}*")
-                    else:  # suffix
-                        patterns.append(f"langgraph:*{path}")
+            # One coarse SCAN pattern; _handle_list_core matches namespaces exactly
+            patterns = [_list_namespaces_scan_pattern(op.match_conditions)]
 
             # Collect all keys from patterns
             all_keys = []

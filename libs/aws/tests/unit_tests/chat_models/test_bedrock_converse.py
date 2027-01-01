@@ -25,6 +25,7 @@ from unittest import mock
 import botocore.session
 import pytest
 from botocore.model import StructureShape
+from langchain_core.exceptions import OutputParserException
 from langchain_core.language_models import BaseChatModel, ModelProfile
 from langchain_core.messages import (
     AIMessage,
@@ -418,6 +419,7 @@ def test_anthropic_thinking_bind_tools_tool_choice(thinking_model: str) -> None:
     [
         "anthropic.claude-sonnet-4-6-20250929-v1:0",
         "anthropic.claude-opus-4-6-20250514-v1:0",
+        "global.anthropic.claude-haiku-5-5",
     ],
 )
 def test_anthropic_adaptive_thinking_bind_tools_tool_choice(
@@ -495,7 +497,8 @@ def test_claude_fable_5_1_tool_choice_auto_only() -> None:
 def test_claude_5_5_tool_choice_auto_only(model_id: str) -> None:
     chat_model = ChatBedrockConverse(model=model_id, region_name="us-west-2")
     assert chat_model.supports_tool_choice_values == ("auto",)
-    structured = chat_model.with_structured_output(GetWeather)
+    with pytest.warns(match="structured output"):
+        structured = chat_model.with_structured_output(GetWeather)
     bound_kwargs = cast(RunnableBinding, structured.first).kwargs  # type: ignore[attr-defined]
     assert bound_kwargs.get("tool_choice") is None
 
@@ -1988,6 +1991,33 @@ def test__bedrock_to_lc() -> None:
     ]
     actual = _bedrock_to_lc(bedrock)
     assert expected == actual
+
+
+@pytest.mark.parametrize(
+    ("block_type", "field"),
+    [("tool_use", "input"), ("server_tool_use", "input"), ("tool_call", "args")],
+)
+def test__messages_to_bedrock_keeps_tool_argument_keys(
+    block_type: str, field: str
+) -> None:
+    # Content-only histories have no separate AIMessage.tool_calls to restore args.
+    args = {"order_id": "A1", "orderId": "B2", "items": [{"unit_price": 3}]}
+    block = {"type": block_type, "id": "call_1", "name": "lookup", field: args}
+
+    messages, _ = _messages_to_bedrock([AIMessage(content=[block])])
+
+    assert messages[0]["content"] == [
+        {"toolUse": {"toolUseId": "call_1", "name": "lookup", "input": args}}
+    ]
+
+
+def test__messages_to_bedrock_keeps_native_tool_use_argument_keys() -> None:
+    args = {"order_id": "A1", "orderId": "B2", "items": [{"unit_price": 3}]}
+    block = {"toolUse": {"toolUseId": "call_1", "name": "lookup", "input": args}}
+
+    messages, _ = _messages_to_bedrock([AIMessage(content=[block])])
+
+    assert messages[0]["content"] == [block]
 
 
 _TOOL_RESULT_DATA = {
@@ -8394,6 +8424,82 @@ def test_apply_cache_points_skips_end_of_history_after_reasoning() -> None:
     assert params["toolConfig"]["tools"][-1] == {"cachePoint": {"type": "default"}}
 
 
+_CLAUDE = "us.anthropic.claude-sonnet-5"
+_NOVA = "us.amazon.nova-pro-v1:0"
+
+
+def _document(fmt: str) -> dict[str, Any]:
+    return {"document": {"format": fmt, "name": "report", "source": {"bytes": b"x"}}}
+
+
+@pytest.mark.parametrize(
+    ("model", "media_block", "expect_cache_point"),
+    [
+        (_CLAUDE, _document("pdf"), True),
+        (_CLAUDE, {"image": {"format": "png", "source": {"bytes": b"x"}}}, True),
+        (_CLAUDE, _document("xlsx"), False),
+        (_CLAUDE, _document("docx"), False),
+        (_CLAUDE, {"video": {"format": "mp4", "source": {"bytes": b"x"}}}, False),
+        (_NOVA, _document("xlsx"), True),
+        (_NOVA, _document("txt"), True),
+        (_NOVA, _document("csv"), True),
+        (_NOVA, _document("pdf"), False),
+        (_NOVA, {"image": {"format": "png", "source": {"bytes": b"x"}}}, False),
+    ],
+)
+def test_apply_cache_points_message_ending_in_media(
+    model: str, media_block: dict[str, Any], expect_cache_point: bool
+) -> None:
+    system: list[dict[str, Any]] = [{"text": "You are helpful."}]
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": [{"text": "handle it"}, media_block]},
+    ]
+    ChatBedrockConverse(
+        client=mock.MagicMock(),
+        model=model,
+        region_name="us-west-2",
+    )._apply_cache_points({"type": "ephemeral"}, system, messages)
+    expected = [{"text": "handle it"}, media_block]
+    if expect_cache_point:
+        expected.append({"cachePoint": {"type": "default"}})
+    assert messages[-1]["content"] == expected
+    assert system[-1] == {"cachePoint": {"type": "default"}}
+
+
+def test_apply_cache_points_text_after_media_still_cached() -> None:
+    document = _document("xlsx")
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": [document, {"text": "summarize this"}]},
+    ]
+    ChatBedrockConverse(
+        client=mock.MagicMock(),
+        model=_CLAUDE,
+        region_name="us-west-2",
+    )._apply_cache_points({"type": "ephemeral"}, [], messages)
+    assert messages[-1]["content"] == [
+        document,
+        {"text": "summarize this"},
+        {"cachePoint": {"type": "default"}},
+    ]
+
+
+def test_apply_cache_points_skips_end_of_history_after_media() -> None:
+    document = _document("xlsx")
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": [{"text": "Read this."}]},
+        {"role": "assistant", "content": [{"text": "Done."}]},
+        {"role": "user", "content": [{"text": "Now summarize it."}, document]},
+        {"role": "user", "content": [{"text": "Keep it short."}]},
+    ]
+    ChatBedrockConverse(
+        client=mock.MagicMock(),
+        model=_CLAUDE,
+        region_name="us-west-2",
+    )._apply_cache_points({"type": "ephemeral"}, [], messages)
+    assert messages[-2]["content"] == [{"text": "Now summarize it."}, document]
+    assert messages[-1]["content"][-1] == {"cachePoint": {"type": "default"}}
+
+
 def test_apply_cache_points_non_anthropic_no_end_of_history() -> None:
     system: list[dict[str, Any]] = [{"text": "System"}]
     messages: list[dict[str, Any]] = [
@@ -8876,6 +8982,72 @@ def test_structured_output_tool_choice_not_supported(thinking_model: str) -> Non
     tool_spec = tool_config["tools"][0]["toolSpec"]
     assert tool_spec["name"] == "ClassifyQuery"
     assert call_kwargs["additionalModelRequestFields"]["thinking"]["type"] == "enabled"
+
+
+@pytest.mark.parametrize("include_raw", [False, True])
+def test_claude_5_6_structured_output_rejects_missing_tool(include_raw: bool) -> None:
+    client = mock.MagicMock()
+    client.converse.return_value = {
+        "output": {"message": {"role": "assistant", "content": [{"text": "Yes."}]}},
+        "stopReason": "end_turn",
+        "usage": {"inputTokens": 10, "outputTokens": 5, "totalTokens": 15},
+    }
+    model = ChatBedrockConverse(
+        client=client,
+        model="global.anthropic.claude-sonnet-5-6",
+        region_name="us-east-1",
+        disable_streaming=True,
+    )
+    with pytest.warns(match="structured output"):
+        structured = model.with_structured_output(
+            ClassifyQuery, include_raw=include_raw, strict=True
+        )
+    if include_raw:
+        result = cast(dict, structured.invoke("How big are cats?"))
+        assert isinstance(result["raw"], AIMessage)
+        assert result["raw"].text == "Yes."
+        assert result["parsed"] is None
+        assert isinstance(result["parsing_error"], OutputParserException)
+    else:
+        with pytest.raises(
+            OutputParserException, match="if tool calls are not generated"
+        ):
+            structured.invoke("How big are cats?")
+    tool_config = client.converse.call_args.kwargs["toolConfig"]
+    assert "toolChoice" not in tool_config
+    assert tool_config["tools"][0]["toolSpec"]["strict"] is True
+
+
+@pytest.mark.parametrize("use_async", [False, True], ids=["stream", "astream"])
+async def test_claude_5_6_structured_output_stream_preserves_raw(
+    use_async: bool,
+) -> None:
+    client = mock.MagicMock()
+    client.converse_stream.return_value = _mock_stream_response()
+    model = ChatBedrockConverse(
+        client=client,
+        model="global.anthropic.claude-sonnet-5-6",
+        region_name="us-east-1",
+    )
+    with pytest.warns(match="structured output"):
+        structured = model.with_structured_output(ClassifyQuery, include_raw=True)
+
+    prompt = "How big are cats?"
+    chunks = (
+        [chunk async for chunk in structured.astream(prompt)]
+        if use_async
+        else list(structured.stream(prompt))
+    )
+    raw_chunks = []
+    for chunk in chunks[:-1]:
+        assert isinstance(chunk, dict)
+        assert chunk.keys() == {"raw"}
+        raw_chunks.append(chunk["raw"].text)
+    assert "".join(raw_chunks) == '{"name": "test"}'
+    final = chunks[-1]
+    assert isinstance(final, dict)
+    assert final["parsed"] is None
+    assert isinstance(final["parsing_error"], OutputParserException)
 
 
 def test_with_structured_output_prompt_prefill_pydantic() -> None:

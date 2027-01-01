@@ -9,6 +9,7 @@ import warnings
 from operator import itemgetter
 from typing import (
     Any,
+    AsyncIterator,
     Callable,
     Dict,
     Iterator,
@@ -58,14 +59,16 @@ from langchain_core.messages.tool import tool_call_chunk
 from langchain_core.output_parsers.base import OutputParserLike
 from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_core.runnables import (
+    AddableDict,
     Runnable,
+    RunnableGenerator,
     RunnableLambda,
     RunnableMap,
     RunnablePassthrough,
 )
 from langchain_core.tools import BaseTool
 from langchain_core.utils import get_pydantic_field_names, secret_from_env
-from langchain_core.utils._gateway import _apply_gateway_config
+from langchain_core.utils._gateway import _apply_gateway_config, _gateway_headers
 from langchain_core.utils.function_calling import (
     convert_to_openai_function,
     convert_to_openai_tool,
@@ -73,7 +76,14 @@ from langchain_core.utils.function_calling import (
 from langchain_core.utils.json import parse_partial_json
 from langchain_core.utils.pydantic import TypeBaseModel, is_basemodel_subclass
 from langchain_core.utils.utils import _build_model_kwargs
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    SecretStr,
+    model_validator,
+)
 from typing_extensions import Self
 
 from langchain_aws._version import _add_langchain_aws_version
@@ -129,6 +139,9 @@ _BEDROCK_CONTENT_BLOCK_KEYS = frozenset(
 )
 
 _MAX_CACHE_POINTS = 4
+_MEDIA_BLOCK_KEYS = ("document", "image", "video", "audio")
+_ANTHROPIC_CACHEABLE_DOCUMENT_FORMATS = frozenset({"pdf"})
+_NOVA_CACHEABLE_DOCUMENT_FORMATS = frozenset({"xlsx", "txt", "csv"})
 _MODEL_PROFILES = cast("ModelProfileRegistry", _PROFILES)
 
 
@@ -631,6 +644,9 @@ class ChatBedrockConverse(BaseChatModel):
     default_headers: Mapping[str, str] | None = None
     """Headers to pass to the Anthropic clients, will be used for every API call."""
 
+    _langsmith_gateway_headers: dict[str, str] | None = PrivateAttr(default=None)
+    """Headers from `langsmith_gateway`, sent by the client but never serialized."""
+
     config: Any = None
     """An optional botocore.config.Config instance to pass to the client."""
 
@@ -828,8 +844,12 @@ class ChatBedrockConverse(BaseChatModel):
                     isinstance(b, dict) and ("toolResult" in b or "toolUse" in b)
                     for b in last_content
                 )
-                if not has_tool_block and not any(
-                    _is_cache_point(b) for b in last_content
+                if (
+                    not has_tool_block
+                    and not _ends_with_uncacheable_media(
+                        last_content, is_anthropic=is_anthropic, is_nova=is_nova
+                    )
+                    and not any(_is_cache_point(b) for b in last_content)
                 ):
                     last_content.append(cache_block)
                     budget -= 1
@@ -859,6 +879,9 @@ class ChatBedrockConverse(BaseChatModel):
                 and not (
                     penultimate_content
                     and "reasoningContent" in penultimate_content[-1]
+                )
+                and not _ends_with_uncacheable_media(
+                    penultimate_content, is_anthropic=True, is_nova=False
                 )
             ):
                 penultimate_content.append(cache_block)
@@ -1106,6 +1129,14 @@ class ChatBedrockConverse(BaseChatModel):
         """Validate that AWS credentials to and python package exists in environment."""
 
         effective_config = self._get_effective_config()
+        if self._langsmith_gateway_headers is None:
+            self._langsmith_gateway_headers = _gateway_headers()
+
+        def _add_gateway_headers(request: Any, **kwargs: Any) -> None:
+            # Registered on the service-wide event, which botocore runs after
+            # the per-operation `default_headers` handler, so these win.
+            for key, value in (self._langsmith_gateway_headers or {}).items():
+                request.headers[key] = value
 
         # Skip creating new client if passed in constructor
         if self.client is None:
@@ -1120,6 +1151,12 @@ class ChatBedrockConverse(BaseChatModel):
                 service_name="bedrock-runtime",
                 api_key=self.bedrock_api_key,
             )
+            # Only clients built here point at the gateway endpoint, so only
+            # they get the gateway headers.
+            if self._langsmith_gateway_headers:
+                self.client.meta.events.register(
+                    "before-send.bedrock-runtime", _add_gateway_headers
+                )
 
         # Create bedrock client for control plane API call
         if self.bedrock_client is None:
@@ -1138,6 +1175,10 @@ class ChatBedrockConverse(BaseChatModel):
                 service_name="bedrock",
                 api_key=self.bedrock_api_key,
             )
+            if self._langsmith_gateway_headers:
+                self.bedrock_client.meta.events.register(
+                    "before-send.bedrock", _add_gateway_headers
+                )
 
         if self.default_headers is not None:
 
@@ -1594,10 +1635,7 @@ class ChatBedrockConverse(BaseChatModel):
             msg = "Incomplete Bedrock response stream: missing messageStop event."
             raise ConnectionError(msg)
 
-    def _get_llm_for_structured_output_no_tool_choice(
-        self,
-        schema: Union[Dict, type],
-    ) -> Runnable[LanguageModelInput, BaseMessage]:
+    def _missing_structured_output_tool_message(self) -> str:
         admonition = (
             "ChatBedrockConverse structured output relies on forced tool calling, "
             "which is not supported for this model. This method will raise "
@@ -1607,8 +1645,8 @@ class ChatBedrockConverse(BaseChatModel):
         base_model = self._get_base_model()
         if "claude" in base_model and thinking_forced_tool_use_unsupported(base_model):
             additional_context = (
-                "For Claude 3/4 models, you can also support forced tool use "
-                "by disabling `thinking`."
+                "For Claude 3/4 and Haiku 5 models, you can also support forced "
+                "tool use by disabling `thinking`."
             )
             admonition = f"{admonition} {additional_context}"
         if "deepseek.v3" in base_model:
@@ -1617,24 +1655,7 @@ class ChatBedrockConverse(BaseChatModel):
                 "`reasoning_effort` is set in `additional_model_request_fields`."
             )
             admonition = f"{admonition} {additional_context}"
-        warnings.warn(admonition)
-        try:
-            llm = self.bind_tools(
-                [schema],
-                ls_structured_output_format={
-                    "kwargs": {"method": "function_calling"},
-                    "schema": convert_to_openai_tool(schema),
-                },
-            )
-        except Exception:
-            llm = self.bind_tools([schema])
-
-        def _raise_if_no_tool_calls(message: AIMessage) -> AIMessage:
-            if not message.tool_calls:
-                raise OutputParserException(admonition)
-            return message
-
-        return llm | _raise_if_no_tool_calls
+        return admonition
 
     # TODO: Add async support once there are async bedrock.converse methods.
 
@@ -1834,26 +1855,18 @@ class ChatBedrockConverse(BaseChatModel):
             tool_choice = "any"
         else:
             tool_choice = None
-        if tool_choice is None and thinking_forced_tool_use_unsupported(
-            self._get_base_model()
-        ):
-            # TODO: remove restriction to thinking Claude models. If a model does not
-            # support forced tool calling, we we should raise an exception instead of
-            # returning None when no tool calls are generated.
-            llm = self._get_llm_for_structured_output_no_tool_choice(schema)
-        else:
-            try:
-                llm = self.bind_tools(
-                    [schema],
-                    tool_choice=tool_choice,
-                    strict=strict,
-                    ls_structured_output_format={
-                        "kwargs": {"method": "function_calling"},
-                        "schema": convert_to_openai_tool(schema),
-                    },
-                )
-            except Exception:
-                llm = self.bind_tools([schema], tool_choice=tool_choice, strict=strict)
+        try:
+            llm = self.bind_tools(
+                [schema],
+                tool_choice=tool_choice,
+                strict=strict,
+                ls_structured_output_format={
+                    "kwargs": {"method": "function_calling"},
+                    "schema": convert_to_openai_tool(schema),
+                },
+            )
+        except Exception:
+            llm = self.bind_tools([schema], tool_choice=tool_choice, strict=strict)
 
         schema_properties = (
             convert_to_openai_tool(schema)["function"].get("parameters") or {}
@@ -1886,6 +1899,61 @@ class ChatBedrockConverse(BaseChatModel):
                     first_tool_only=True,
                     schema_properties=schema_properties,
                 )
+
+        base_model = self._get_base_model()
+        if tool_choice is None and (
+            forced_tool_choice_unsupported(base_model)
+            or thinking_forced_tool_use_unsupported(base_model)
+        ):
+            admonition = self._missing_structured_output_tool_message()
+            warnings.warn(admonition)
+
+            def require_tool(message: AIMessage) -> AIMessage:
+                if not message.tool_calls:
+                    raise OutputParserException(admonition)
+                return message
+
+            parser = RunnableLambda(require_tool) | output_parser
+            if not include_raw:
+                return llm | parser
+
+            def parse_raw(message: AIMessage) -> AddableDict:
+                try:
+                    return AddableDict(
+                        parsed=parser.invoke(message), parsing_error=None
+                    )
+                except Exception as error:
+                    return AddableDict(parsed=None, parsing_error=error)
+
+            def parse_stream(messages: Iterator[AIMessage]) -> Iterator[AddableDict]:
+                raw = None
+                for chunk in messages:
+                    yield AddableDict(raw=chunk)
+                    raw = (
+                        raw + chunk
+                        if isinstance(raw, AIMessageChunk)
+                        and isinstance(chunk, AIMessageChunk)
+                        else chunk
+                    )
+                if raw is not None:
+                    yield parse_raw(raw)
+
+            async def parse_astream(
+                messages: AsyncIterator[AIMessage],
+            ) -> AsyncIterator[AddableDict]:
+                raw = None
+                async for chunk in messages:
+                    yield AddableDict(raw=chunk)
+                    raw = (
+                        raw + chunk
+                        if isinstance(raw, AIMessageChunk)
+                        and isinstance(chunk, AIMessageChunk)
+                        else chunk
+                    )
+                if raw is not None:
+                    yield parse_raw(raw)
+
+            return llm | RunnableGenerator(parse_stream, parse_astream)
 
         if include_raw:
             parser_assign = RunnablePassthrough.assign(
@@ -3269,8 +3337,8 @@ def _lc_content_to_bedrock(
         content = [{"type": "text", "text": EMPTY_CONTENT}]
 
     bedrock_content: List[Dict[str, Any]] = []
-    # 'json' holds the data of a tool result, which is sent as it is
-    for block in _snake_to_camel_keys(content, excluded_keys={"json"}):
+    # Tool arguments and JSON results use the tool's own field names.
+    for block in _snake_to_camel_keys(content, excluded_keys={"input", "args", "json"}):
         if isinstance(block, str):
             bedrock_content.append({"text": block})
         # Assume block is already in bedrock format.
@@ -4062,6 +4130,29 @@ def _is_cache_point(cache_point: Any) -> bool:
     if cache_point_data is None:
         return False
     return cache_point_data.get("type") is not None
+
+
+def _ends_with_uncacheable_media(
+    content: List[Any], *, is_anthropic: bool, is_nova: bool
+) -> bool:
+    """Whether Bedrock would reject a cachePoint appended after the last block.
+
+    Bedrock rejects a cachePoint directly after most media blocks. Claude accepts
+    one after images and PDF documents; Nova after xlsx, txt and csv documents.
+    """
+    if not content or not isinstance(content[-1], dict):
+        return False
+    block = content[-1]
+    if not any(key in block for key in _MEDIA_BLOCK_KEYS):
+        return False
+    document_format = (block.get("document") or {}).get("format")
+    if is_nova:
+        return document_format not in _NOVA_CACHEABLE_DOCUMENT_FORMATS
+    if is_anthropic:
+        if "image" in block:
+            return False
+        return document_format not in _ANTHROPIC_CACHEABLE_DOCUMENT_FORMATS
+    return True
 
 
 def _count_cache_points(

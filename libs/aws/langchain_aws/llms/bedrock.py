@@ -685,14 +685,16 @@ class LLMInputOutputAdapter:
                     yield _get_invocation_metrics_chunk(chunk_obj)
                     return
 
-            elif (
-                provider == "mistral"
-                and chunk_obj.get(output_key, [{}])[0].get("stop_reason", "") == "stop"
+            elif provider == "mistral" and (
+                chunk_obj.get(output_key, [{}])[0].get("stop_reason")
+                in ("stop", "length")
             ):
                 yield _get_invocation_metrics_chunk(chunk_obj)
                 return
 
-            elif provider == "meta" and chunk_obj.get("stop_reason", "") == "stop":
+            elif provider == "meta" and (
+                chunk_obj.get("stop_reason") in ("stop", "length")
+            ):
                 yield _get_invocation_metrics_chunk(chunk_obj)
                 return
 
@@ -707,6 +709,13 @@ class LLMInputOutputAdapter:
                 yield _get_invocation_metrics_chunk(chunk_obj)
                 return
 
+        if messages_api:
+            # A Messages API stream always ends with `message_stop`, which returns
+            # above. Running out of events first means the response was cut off,
+            # so don't hand the partial message back as a finished one.
+            msg = "Incomplete Bedrock response stream: missing message_stop event."
+            raise ConnectionError(msg)
+
     @classmethod
     async def aprepare_output_stream(
         cls,
@@ -718,13 +727,22 @@ class LLMInputOutputAdapter:
     ) -> AsyncIterator[Union[GenerationChunk, AIMessageChunk]]:
         # The body is the same synchronous botocore EventStream in both paths, so
         # reuse the sync parser instead of keeping a second copy of its end rules.
-        for chunk in cls.prepare_output_stream(
+        chunks = cls.prepare_output_stream(
             provider,
             response,
             stop,
             messages_api=messages_api,
             coerce_content_to_string=coerce_content_to_string,
-        ):
+        )
+        while True:
+            read = asyncio.create_task(asyncio.to_thread(next, chunks, None))
+            try:
+                chunk = await asyncio.shield(read)
+            except asyncio.CancelledError:
+                await asyncio.gather(read, return_exceptions=True)
+                raise
+            if chunk is None:
+                return
             yield chunk
 
 

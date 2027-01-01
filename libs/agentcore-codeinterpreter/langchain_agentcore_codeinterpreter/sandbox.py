@@ -52,11 +52,29 @@ INTEGRATION_SOURCE = "langchain-deepagents"
 #: Exit status GNU ``timeout`` returns when it stops a command.
 _TIMEOUT_EXIT_CODE = 124
 
+#: Seconds ``execute`` lets a command run when the caller gives no timeout. The
+#: same as the other Deep Agents backends, and below the Code Interpreter
+#: client's 300-second read timeout.
+DEFAULT_EXECUTE_TIMEOUT = 120
+
+#: Seconds a cancelled ``aexecute`` waits for its command to be stopped.
+_STOP_WAIT_SECONDS = 5
+
+#: Kills every process in the session whose ID is in the file. A command that
+#: is still being sent may not have written the file yet, so wait briefly.
+_STOP_COMMAND = (
+    "f={pid_file}; i=0; "
+    'while [ ! -s "$f" ] && [ $i -lt 20 ]; do sleep 0.1; i=$((i+1)); done; '
+    '[ -s "$f" ] && pkill -KILL -s "$(cat "$f")"; rm -f "$f"'
+)
+
 # Newer deepagents releases add methods and parameters to BaseSandbox. The
 # overrides below only forward to them when the installed version has them,
 # so the package keeps working on the minimum supported deepagents.
 _BASE_HAS_DELETE = hasattr(BaseSandbox, "delete")
-_BASE_GREP_HAS_MAX_COUNT = "max_count" in inspect.signature(BaseSandbox.grep).parameters
+_BASE_GREP_PARAMS = inspect.signature(BaseSandbox.grep).parameters
+_BASE_GREP_HAS_MAX_COUNT = "max_count" in _BASE_GREP_PARAMS
+_BASE_GREP_HAS_IGNORE_CASE = "ignore_case" in _BASE_GREP_PARAMS
 
 
 class _ToolError(Exception):
@@ -208,10 +226,19 @@ def _is_session_ended(exc: ClientError) -> bool:
     """Check if a ClientError is due to the session expiring/stopping."""
     error = exc.response.get("Error", {})
     code, message = error.get("Code", ""), error.get("Message", "")
+    # An error inside the response stream uses the event name ("conflictException").
+    code = code[:1].upper() + code[1:]
     return (
         code == "ResourceNotFoundException"
         or (code == "ValidationException" and "is not active" in message)
         or (code == "ConflictException" and "already terminated" in message)
+        # A call still running at the session timeout is cut off with this. The
+        # text is not in the AgentCore docs (seen in #1566); checking for status
+        # TERMINATED with GetCodeInterpreterSession would not depend on it.
+        or (
+            code == "ConflictException"
+            and "exceeded the configured session timeout" in message
+        )
     )
 
 
@@ -356,6 +383,7 @@ class AgentCoreSandbox(BaseSandbox):
         *,
         interpreter: CodeInterpreter,
         cwd: str | None = None,
+        timeout: int | None = DEFAULT_EXECUTE_TIMEOUT,
     ) -> None:
         """Create a backend wrapping an active CodeInterpreter session.
 
@@ -371,8 +399,13 @@ class AgentCoreSandbox(BaseSandbox):
                 paths and to strip the prefix before the AgentCore
                 ``writeFiles`` API. When omitted, the cwd is detected
                 automatically on the first path operation via ``pwd``.
+            timeout: Seconds :meth:`execute` lets each command run when the
+                call gives no ``timeout``, so a command that never finishes
+                doesn't hold the session until it ends. ``None`` means no
+                limit.
         """
         self._interpreter = interpreter
+        self._default_timeout = timeout
         self._cwd: str | None = cwd.rstrip("/") if cwd is not None else None
         self._owns_interpreter = False
 
@@ -385,6 +418,7 @@ class AgentCoreSandbox(BaseSandbox):
         identifier: str | None = None,
         session_timeout_seconds: int = 900,
         cwd: str | None = None,
+        timeout: int | None = DEFAULT_EXECUTE_TIMEOUT,
     ) -> AgentCoreSandbox:
         """Start a Code Interpreter session and return a sandbox that owns it.
 
@@ -403,6 +437,9 @@ class AgentCoreSandbox(BaseSandbox):
                 15 minutes, which long agent runs can exceed; the maximum is
                 28,800 (8 hours).
             cwd: The sandbox working directory, if already known.
+            timeout: Seconds :meth:`execute` lets each command run when the
+                call gives no ``timeout``; ``session_timeout_seconds`` is the
+                lifetime of the whole session. ``None`` means no limit.
 
         Returns:
             A sandbox wrapping the started session.
@@ -422,7 +459,7 @@ class AgentCoreSandbox(BaseSandbox):
         if identifier is not None:
             start_kwargs["identifier"] = identifier
         interpreter.start(**start_kwargs)
-        sandbox = cls(interpreter=interpreter, cwd=cwd)
+        sandbox = cls(interpreter=interpreter, cwd=cwd, timeout=timeout)
         sandbox._owns_interpreter = True
         return sandbox
 
@@ -472,7 +509,7 @@ class AgentCoreSandbox(BaseSandbox):
             The working directory with any trailing slash stripped.
         """
         if self._cwd is None:
-            result = self.execute("pwd")
+            result = self.execute("pwd", timeout=0)
             if result.exit_code not in (0, None) or not result.output.strip():
                 raise RuntimeError(
                     f"Failed to detect sandbox working directory: "
@@ -578,14 +615,14 @@ class AgentCoreSandbox(BaseSandbox):
         """
         try:
             response = self._interpreter.invoke(method=method, params=params)
+            # Eagerly consume the lazy EventStream to release the HTTP connection.
+            # The service can also report a session end inside the stream.
+            if "stream" in response:
+                response["stream"] = list(response["stream"])
         except ClientError as exc:
             if _is_session_ended(exc):
                 raise SessionExpiredError(self.id, exc) from exc
             raise
-
-        # Eagerly consume the lazy EventStream to release the HTTP connection.
-        if "stream" in response:
-            response["stream"] = list(response["stream"])
 
         if method == "writeFiles":
             for event in response.get("stream", []):
@@ -616,8 +653,9 @@ class AgentCoreSandbox(BaseSandbox):
         Args:
             command: Shell command string to execute.
             timeout: Seconds to let the command run before it is stopped.
-                ``None`` or ``0`` means no limit beyond the service's own
-                request timeout. Enforced with GNU ``timeout`` inside the
+                ``None`` uses the sandbox's ``timeout``, and ``0``
+                means no limit beyond the service's own request timeout.
+                Enforced with GNU ``timeout`` inside the
                 sandbox, which sends SIGTERM and then SIGKILL five seconds
                 later.
 
@@ -627,11 +665,34 @@ class AgentCoreSandbox(BaseSandbox):
             one, which Deep Agents treats as an unknown outcome rather than a
             success.
         """
+        return self._execute(command, timeout=timeout)
+
+    def _execute(
+        self,
+        command: str,
+        *,
+        timeout: int | None,
+        pid_file: str | None = None,
+    ) -> ExecuteResponse:
+        """Run ``command`` as :meth:`execute` does.
+
+        Args:
+            command: Shell command string to execute.
+            timeout: As in :meth:`execute`.
+            pid_file: Sandbox path to write the command's process session ID
+                to while it runs, so :meth:`aexecute` can stop it on a cancel.
+        """
+        if timeout is None:
+            timeout = self._default_timeout
         to_run = command
         if timeout:
             # ``sh`` rather than ``bash``: commands normally run under /bin/sh,
             # and ``bash -c`` would leave POSIX mode and change their behavior.
             to_run = f"timeout -k 5 {int(timeout)}s sh -c {shlex.quote(command)}"
+        if pid_file:
+            # Each executeCommand call is its own process session, led by
+            # this shell, so ``$$`` is also the session ID.
+            to_run = f"trap 'rm -f {pid_file}' EXIT; echo $$ > {pid_file}\n{to_run}"
         try:
             started = time.monotonic()
             response = self._invoke(method="executeCommand", params={"command": to_run})
@@ -796,7 +857,8 @@ class AgentCoreSandbox(BaseSandbox):
         quoted = " ".join(shlex.quote(p) for p in paths)
         result = self.execute(
             f'for f in {quoted}; do if [ -d "$f" ]; then echo -1; '
-            f'elif [ -f "$f" ]; then wc -c < "$f"; else echo -; fi; done'
+            f'elif [ -f "$f" ]; then wc -c < "$f"; else echo -; fi; done',
+            timeout=0,
         )
         lines = result.output.split()
         if result.exit_code != 0 or len(lines) != len(paths):
@@ -830,7 +892,8 @@ class AgentCoreSandbox(BaseSandbox):
             for offset in range(0, size, _READ_CHUNK_BYTES):
                 result = self.execute(
                     f"tail -c +{offset + 1} {source} | "
-                    f"head -c {_READ_CHUNK_BYTES} | base64 -w0 > {target}"
+                    f"head -c {_READ_CHUNK_BYTES} | base64 -w0 > {target}",
+                    timeout=0,
                 )
                 if result.exit_code != 0:
                     logger.error("Error encoding chunk of %s: %s", path, result.output)
@@ -954,7 +1017,7 @@ class AgentCoreSandbox(BaseSandbox):
         command = _assemble_command(
             absolute, scratch, f"{cwd}/{rel_path}", len(content)
         )
-        result = self.execute(command)
+        result = self.execute(command, timeout=0)
         if result.exit_code != 0:
             logger.error(
                 "Error assembling uploaded parts of %s: %s", path, result.output
@@ -970,7 +1033,7 @@ class AgentCoreSandbox(BaseSandbox):
             paths: Absolute paths to delete.
         """
         if paths:
-            self.execute("rm -f " + " ".join(shlex.quote(p) for p in paths))
+            self.execute("rm -f " + " ".join(shlex.quote(p) for p in paths), timeout=0)
 
     def ls(self, path: str) -> LsResult:
         """List a directory, resolving ``path`` against the sandbox cwd."""
@@ -992,20 +1055,20 @@ class AgentCoreSandbox(BaseSandbox):
         glob: str | None = None,
         *,
         max_count: int | None = None,
+        ignore_case: bool = False,
     ) -> GrepResult:
         """Search file contents, resolving ``path`` against the sandbox cwd.
 
-        ``max_count`` is passed to ``BaseSandbox`` so the search stops early
-        inside the sandbox, rather than returning every match for Deep Agents
-        to trim afterwards. Older deepagents releases without the parameter
-        ignore it.
+        ``max_count`` and ``ignore_case`` are passed to ``BaseSandbox`` only
+        on deepagents releases that accept them.
         """
         resolved = self._to_absolute_path(path) if path else path
+        kwargs: dict[str, Any] = {}
         if _BASE_GREP_HAS_MAX_COUNT:
-            # Only reached on deepagents releases that accept max_count; the
-            # type checker sees whichever version is locked.
-            return super().grep(pattern, resolved, glob, max_count=max_count)  # type: ignore[call-arg]
-        return super().grep(pattern, resolved, glob)
+            kwargs["max_count"] = max_count
+        if _BASE_GREP_HAS_IGNORE_CASE:
+            kwargs["ignore_case"] = ignore_case
+        return super().grep(pattern, resolved, glob, **kwargs)
 
     if _BASE_HAS_DELETE:
 
@@ -1064,21 +1127,73 @@ class AgentCoreSandbox(BaseSandbox):
         """Async version of :meth:`execute`.
 
         Runs the sync method in a dedicated thread pool executor to avoid
-        blocking the default ``asyncio`` executor.
+        blocking the default ``asyncio`` executor. If the awaiting task is
+        cancelled, the command and every process it started are killed in the
+        sandbox, rather than left running after the caller has moved on. A
+        process that starts its own session with ``setsid`` is not stopped.
 
         Args:
             command: Shell command string to execute.
-            timeout: Unused. Accepted for interface compatibility.
+            timeout: As in :meth:`execute`.
 
         Returns:
             Response containing the command output, exit code, and truncation
             flag.
         """
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(
-            _AGENTCORE_EXECUTOR,
-            lambda: self.execute(command, timeout=timeout),
+        pid_file = f"/tmp/.agentcore-sandbox-{uuid.uuid4().hex}.pid"
+        call = _AGENTCORE_EXECUTOR.submit(
+            self._execute, command, timeout=timeout, pid_file=pid_file
         )
+        try:
+            return await asyncio.wrap_future(call)
+        except asyncio.CancelledError:
+            # Cancelling the future only stops a call that has not started.
+            if call.running():
+                await self._stop_command(pid_file)
+            raise
+
+    async def _stop_command(self, pid_file: str) -> None:
+        """Kill the process session recorded in ``pid_file``.
+
+        Runs on the default executor, since the sandbox executor can be full
+        of the very calls being cancelled. Waits at most
+        ``_STOP_WAIT_SECONDS``: a session runs a few commands at once and holds
+        later calls until one ends, so when it is busy the stop is left to
+        finish in the background.
+        """
+        stop = asyncio.ensure_future(asyncio.to_thread(self._kill_session, pid_file))
+        done, _ = await asyncio.wait({stop}, timeout=_STOP_WAIT_SECONDS)
+        if not done:
+            logger.warning(
+                "A cancelled command is still running; it will be stopped once "
+                "the session can take another call."
+            )
+
+    def _kill_session(self, pid_file: str) -> None:
+        """Run the stop command, retrying while the session is at capacity.
+
+        A session takes a limited number of calls at once, so when cancelled
+        commands fill it, the stop command waits for a slot. Each command that
+        is killed frees one.
+        """
+        params = {"command": _STOP_COMMAND.format(pid_file=pid_file)}
+        deadline = time.monotonic() + _STOP_WAIT_SECONDS
+        while True:
+            try:
+                self._invoke(method="executeCommand", params=params)
+                return
+            except ClientError as exc:
+                at_capacity = (
+                    exc.response.get("Error", {}).get("Code")
+                    == "ServiceQuotaExceededException"
+                )
+                if not at_capacity or time.monotonic() >= deadline:
+                    logger.warning("Could not stop a cancelled command.", exc_info=True)
+                    return
+            except Exception:
+                logger.warning("Could not stop a cancelled command.", exc_info=True)
+                return
+            time.sleep(0.2)
 
     async def aread(
         self,
@@ -1213,6 +1328,7 @@ class AgentCoreSandbox(BaseSandbox):
         glob: str | None = None,
         *,
         max_count: int | None = None,
+        ignore_case: bool = False,
     ) -> GrepResult:
         """Async version of :meth:`grep`.
 
@@ -1223,6 +1339,8 @@ class AgentCoreSandbox(BaseSandbox):
             glob: Optional file-name glob to restrict the search.
             max_count: Stop after this many matches, when supported by the
                 installed deepagents.
+            ignore_case: Match case-insensitively, when supported by the
+                installed deepagents.
 
         Returns:
             ``GrepResult`` with a list of matches or ``error`` on failure.
@@ -1230,7 +1348,9 @@ class AgentCoreSandbox(BaseSandbox):
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(
             _AGENTCORE_EXECUTOR,
-            lambda: self.grep(pattern, path, glob, max_count=max_count),
+            lambda: self.grep(
+                pattern, path, glob, max_count=max_count, ignore_case=ignore_case
+            ),
         )
 
     async def aglob(

@@ -18,7 +18,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from botocore.eventstream import InvalidPayloadLength
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, EventStreamError
 from deepagents.backends.protocol import (
     EditResult,
     FileData,
@@ -33,14 +33,19 @@ from langchain_agentcore_codeinterpreter import AgentCoreSandbox
 from langchain_agentcore_codeinterpreter import sandbox as sandbox_module
 from langchain_agentcore_codeinterpreter.sandbox import (
     _AGENTCORE_EXECUTOR,
+    _BASE_GREP_HAS_IGNORE_CASE,
     _BASE_GREP_HAS_MAX_COUNT,
     _BASE_HAS_DELETE,
+    DEFAULT_EXECUTE_TIMEOUT,
     INTEGRATION_SOURCE,
     SessionExpiredError,
 )
 
 #: Extra kwargs BaseSandbox.grep receives, which depends on the deepagents version.
-_GREP_KW: dict[str, Any] = {"max_count": None} if _BASE_GREP_HAS_MAX_COUNT else {}
+_GREP_KW: dict[str, Any] = {
+    **({"max_count": None} if _BASE_GREP_HAS_MAX_COUNT else {}),
+    **({"ignore_case": False} if _BASE_GREP_HAS_IGNORE_CASE else {}),
+}
 
 
 def _make_sandbox(
@@ -108,7 +113,7 @@ def test_execute_calls_invoke_correctly() -> None:
             ]
         }
     )
-    result = sandbox.execute("echo ok")
+    result = sandbox.execute("echo ok", timeout=0)
     mock.invoke.assert_called_once_with(
         method="executeCommand", params={"command": "echo ok"}
     )
@@ -1163,6 +1168,76 @@ def test_execute_reports_inactive_session_as_expired() -> None:
     assert "session has expired" in result.output
 
 
+def _make_timed_out_sandbox() -> tuple[AgentCoreSandbox, MagicMock]:
+    """Create a sandbox whose session timed out while a call was in flight."""
+    sandbox, interpreter = _make_sandbox()
+    interpreter.session_id = "ended-session"
+    interpreter.invoke.side_effect = ClientError(
+        {
+            "Error": {
+                "Code": "ConflictException",
+                "Message": (
+                    "The session ended-session ended before the request could "
+                    "complete, as it exceeded the configured session timeout."
+                ),
+            }
+        },
+        "InvokeCodeInterpreter",
+    )
+    return sandbox, interpreter
+
+
+def test_invoke_raises_session_expired_error_for_session_timeout_cutoff() -> None:
+    sandbox, _ = _make_timed_out_sandbox()
+    with pytest.raises(SessionExpiredError) as exc_info:
+        sandbox._invoke(method="executeCommand", params={"command": "sleep 120"})
+    assert exc_info.value.session_id == "ended-session"
+    assert exc_info.value.original.response["Error"]["Code"] == "ConflictException"
+
+
+def test_execute_reports_session_timeout_cutoff_as_expired() -> None:
+    sandbox, _ = _make_timed_out_sandbox()
+    result = sandbox.execute("sleep 120")
+    assert result.exit_code == 1
+    assert "session has expired" in result.output
+
+
+def test_execute_reports_session_timeout_cutoff_in_stream_as_expired() -> None:
+    """The service can also end the session inside the response stream."""
+
+    def ended_stream() -> Iterator[dict[str, Any]]:
+        yield {"result": {"content": [{"type": "text", "text": "partial"}]}}
+        # Stream errors carry the event name as the code, not the error shape name.
+        raise EventStreamError(
+            {
+                "Error": {
+                    "Code": "conflictException",
+                    "Message": (
+                        "The session ended-session ended before the request could "
+                        "complete, as it exceeded the configured session timeout."
+                    ),
+                }
+            },
+            "InvokeCodeInterpreter",
+        )
+
+    sandbox, mock = _make_sandbox()
+    mock.invoke.return_value = {"stream": ended_stream()}
+    result = sandbox.execute("sleep 120")
+    assert result.exit_code == 1
+    assert "session has expired" in result.output
+
+
+def test_invoke_reraises_other_conflict_errors() -> None:
+    sandbox, mock = _make_sandbox()
+    mock.invoke.side_effect = ClientError(
+        {"Error": {"Code": "ConflictException", "Message": "Request in progress"}},
+        "InvokeCodeInterpreter",
+    )
+    with pytest.raises(ClientError):
+        sandbox._invoke(method="executeCommand", params={"command": "echo"})
+
+
 def test_upload_files_logs_inactive_session_as_expired(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -1478,10 +1553,46 @@ def test_non_write_is_error_does_not_raise() -> None:
 # ------------------------------------------------------------------
 
 
-def test_execute_without_timeout_sends_command_unchanged() -> None:
+def test_execute_without_timeout_uses_default_timeout() -> None:
+    """A command that never finishes would otherwise hold the session until it ends."""
     sandbox, mock = _make_sandbox(_result(0))
     sandbox.execute("echo hi")
-    assert mock.invoke.call_args.kwargs["params"] == {"command": "echo hi"}
+    sent = mock.invoke.call_args.kwargs["params"]["command"]
+    assert sent == f"timeout -k 5 {DEFAULT_EXECUTE_TIMEOUT}s sh -c 'echo hi'"
+
+
+def test_execute_timeout_overrides_sandbox_timeout() -> None:
+    interpreter = MagicMock()
+    interpreter.invoke.return_value = _result(0)
+    sandbox = AgentCoreSandbox(interpreter=interpreter, timeout=60)
+    sandbox.execute("echo hi", timeout=5)
+    sent = interpreter.invoke.call_args.kwargs["params"]["command"]
+    assert sent == "timeout -k 5 5s sh -c 'echo hi'"
+
+
+def test_execute_uses_sandbox_timeout() -> None:
+    interpreter = MagicMock()
+    interpreter.invoke.return_value = _result(0)
+    sandbox = AgentCoreSandbox(interpreter=interpreter, timeout=60)
+    sandbox.execute("echo hi")
+    sent = interpreter.invoke.call_args.kwargs["params"]["command"]
+    assert sent == "timeout -k 5 60s sh -c 'echo hi'"
+
+
+def test_execute_without_sandbox_timeout_sends_command_unchanged() -> None:
+    interpreter = MagicMock()
+    interpreter.invoke.return_value = _result(0)
+    sandbox = AgentCoreSandbox(interpreter=interpreter, timeout=None)
+    sandbox.execute("echo hi")
+    assert interpreter.invoke.call_args.kwargs["params"] == {"command": "echo hi"}
+
+
+def test_cwd_detection_has_no_time_limit() -> None:
+    """The sandbox's own commands keep running without a limit."""
+    sandbox, mock = _make_sandbox(_result(0, "/opt/sandbox"))
+    sandbox.ls("/")
+    first = mock.invoke.call_args_list[0].kwargs["params"]
+    assert first == {"command": "pwd"}
 
 
 def test_execute_timeout_wraps_command() -> None:
@@ -1537,7 +1648,9 @@ def test_grep_forwards_max_count() -> None:
     sandbox, _ = _make_sandbox(cwd="/opt/sandbox")
     with patch.object(BaseSandbox, "grep", return_value=GrepResult(matches=[])) as g:
         sandbox.grep("needle", "/src", max_count=5)
-        g.assert_called_once_with("needle", "/opt/sandbox/src", None, max_count=5)
+        g.assert_called_once_with(
+            "needle", "/opt/sandbox/src", None, **{**_GREP_KW, "max_count": 5}
+        )
 
 
 @pytest.mark.skipif(not _BASE_GREP_HAS_MAX_COUNT, reason="deepagents without max_count")
@@ -1545,7 +1658,33 @@ def test_agrep_forwards_max_count() -> None:
     sandbox, _ = _make_sandbox(cwd="/opt/sandbox")
     with patch.object(BaseSandbox, "grep", return_value=GrepResult(matches=[])) as g:
         asyncio.run(sandbox.agrep("needle", "/src", max_count=5))
-        g.assert_called_once_with("needle", "/opt/sandbox/src", None, max_count=5)
+        g.assert_called_once_with(
+            "needle", "/opt/sandbox/src", None, **{**_GREP_KW, "max_count": 5}
+        )
+
+
+@pytest.mark.skipif(
+    not _BASE_GREP_HAS_IGNORE_CASE, reason="deepagents without ignore_case"
+)
+def test_grep_forwards_ignore_case() -> None:
+    sandbox, _ = _make_sandbox(cwd="/opt/sandbox")
+    with patch.object(BaseSandbox, "grep", return_value=GrepResult(matches=[])) as g:
+        sandbox.grep("needle", "/src", ignore_case=True)
+        g.assert_called_once_with(
+            "needle", "/opt/sandbox/src", None, **{**_GREP_KW, "ignore_case": True}
+        )
+
+
+@pytest.mark.skipif(
+    not _BASE_GREP_HAS_IGNORE_CASE, reason="deepagents without ignore_case"
+)
+def test_agrep_forwards_ignore_case() -> None:
+    sandbox, _ = _make_sandbox(cwd="/opt/sandbox")
+    with patch.object(BaseSandbox, "grep", return_value=GrepResult(matches=[])) as g:
+        asyncio.run(sandbox.agrep("needle", "/src", ignore_case=True))
+        g.assert_called_once_with(
+            "needle", "/opt/sandbox/src", None, **{**_GREP_KW, "ignore_case": True}
+        )
 
 
 def test_grep_signature_advertises_max_count() -> None:
@@ -1613,6 +1752,13 @@ def test_create_passes_identifier_and_session() -> None:
     ci_cls.return_value.start.assert_called_once_with(
         session_timeout_seconds=900, identifier="my-ci"
     )
+
+
+@pytest.mark.parametrize("timeout", [None, 300])
+def test_create_passes_timeout(timeout: int | None) -> None:
+    with patch("bedrock_agentcore.tools.code_interpreter_client.CodeInterpreter"):
+        sandbox = AgentCoreSandbox.create(region="us-west-2", timeout=timeout)
+    assert sandbox._default_timeout == timeout
 
 
 def test_context_manager_stops_owned_session_once() -> None:
@@ -1706,3 +1852,113 @@ def test_execute_preserves_real_crlf() -> None:
     """A file's own "\\r\\n" arrives as "\\r\\r\\n" and must come back as "\\r\\n"."""
     sandbox, _ = _make_sandbox(_result(0, "a\r\r\nb\r\r\n"))
     assert sandbox.execute("cat crlf.txt").output == "a\r\nb\r\n"
+
+
+# ------------------------------------------------------------------
+# Stopping a cancelled aexecute
+# ------------------------------------------------------------------
+
+
+def _sent_commands(mock: MagicMock) -> list[str]:
+    return [c.kwargs["params"]["command"] for c in mock.invoke.call_args_list]
+
+
+def test_aexecute_records_session_and_keeps_result(tmp_path: Path) -> None:
+    """The pid file wrapper runs the command unchanged and removes the file."""
+    sandbox, mock = _make_sandbox(_result(0, "ok"))
+    asyncio.run(sandbox.aexecute("echo ok", timeout=0))
+    sent = _sent_commands(mock)[0]
+    pid_file = sent.split("echo $$ > ", 1)[1].split("\n", 1)[0]
+
+    local = sent.replace(pid_file, str(tmp_path / "pid"))
+    script = local.replace("echo ok", "echo out; exit 3")
+    done = subprocess.run(["sh", "-c", script], capture_output=True, text=True)
+    assert done.returncode == 3
+    assert done.stdout == "out\n"
+    assert not (tmp_path / "pid").exists()
+
+
+def test_execute_does_not_record_session() -> None:
+    sandbox, mock = _make_sandbox(_result(0, "ok"))
+    sandbox.execute("echo ok", timeout=0)
+    assert _sent_commands(mock) == ["echo ok"]
+
+
+def test_cancelled_aexecute_kills_its_session() -> None:
+    import threading
+
+    sandbox, mock = _make_sandbox()
+    started = threading.Event()
+    killed = threading.Event()
+
+    def invoke(method: str, params: dict[str, Any]) -> dict[str, Any]:
+        if "pkill -KILL -s" in params["command"]:
+            killed.set()
+            return _result(0)
+        started.set()
+        killed.wait(5)
+        return _result(137)
+
+    mock.invoke.side_effect = invoke
+
+    async def run() -> None:
+        call = asyncio.ensure_future(sandbox.aexecute("sleep 100"))
+        await asyncio.to_thread(started.wait, 5)
+        call.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+
+    asyncio.run(run())
+    first, stop = _sent_commands(mock)
+    pid_file = first.split("echo $$ > ", 1)[1].split("\n", 1)[0]
+    assert f"f={pid_file};" in stop
+
+
+def test_finished_aexecute_sends_no_stop() -> None:
+    sandbox, mock = _make_sandbox(_result(0, "ok"))
+    asyncio.run(sandbox.aexecute("echo ok"))
+    assert len(_sent_commands(mock)) == 1
+
+
+def _quota_error() -> ClientError:
+    return ClientError(
+        {"Error": {"Code": "ServiceQuotaExceededException", "Message": "full"}},
+        "InvokeCodeInterpreter",
+    )
+
+
+def test_stop_retries_while_session_is_full() -> None:
+    sandbox, mock = _make_sandbox()
+    mock.invoke.side_effect = [_quota_error(), _quota_error(), _result(0)]
+    with patch.object(sandbox_module.time, "sleep"):
+        sandbox._kill_session("/tmp/.agentcore-sandbox-x.pid")
+    assert mock.invoke.call_count == 3
+
+
+def test_stop_gives_up_on_other_errors(caplog: pytest.LogCaptureFixture) -> None:
+    sandbox, mock = _make_sandbox()
+    mock.invoke.side_effect = RuntimeError("boom")
+    sandbox._kill_session("/tmp/.agentcore-sandbox-x.pid")
+    assert mock.invoke.call_count == 1
+    assert "Could not stop a cancelled command" in caplog.text
+
+
+def test_cancel_does_not_wait_for_a_held_stop(caplog: pytest.LogCaptureFixture) -> None:
+    """A busy session can hold the stop call; the cancel returns anyway."""
+    import threading
+
+    sandbox, _ = _make_sandbox()
+    release = threading.Event()
+    with (
+        patch.object(sandbox_module, "_STOP_WAIT_SECONDS", 0.05),
+        patch.object(
+            AgentCoreSandbox, "_kill_session", side_effect=lambda _: release.wait(5)
+        ),
+    ):
+
+        async def run() -> None:
+            await sandbox._stop_command("/tmp/.agentcore-sandbox-x.pid")
+            release.set()
+
+        asyncio.run(run())
+    assert "still running" in caplog.text
