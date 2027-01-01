@@ -1474,9 +1474,7 @@ class ChatBedrockConverse(BaseChatModel):
         params = self._converse_params(
             stop=stop,
             additionalModelRequestFields=additional_fields,
-            **_snake_to_camel_keys(
-                filtered_kwargs, excluded_keys={"inputSchema", "properties", "thinking"}
-            ),
+            **_camel_case_converse_kwargs(filtered_kwargs),
         )
         self._apply_cache_points(cache_control, system, bedrock_messages, params)
 
@@ -1554,9 +1552,7 @@ class ChatBedrockConverse(BaseChatModel):
         params = self._converse_params(
             stop=stop,
             additionalModelRequestFields=additional_fields,
-            **_snake_to_camel_keys(
-                filtered_kwargs, excluded_keys={"inputSchema", "properties", "thinking"}
-            ),
+            **_camel_case_converse_kwargs(filtered_kwargs),
         )
         self._apply_cache_points(cache_control, system, bedrock_messages, params)
 
@@ -3821,6 +3817,18 @@ def _bedrock_to_lc(content: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 f"'reasoning_content' keys. Received:\n\n{block}"
             )
     return lc_content
+
+
+def _camel_case_converse_kwargs(kwargs: Dict[str, Any]) -> Dict[str, Any]:
+    # Normalize the field name first so both spellings keep the caller's log filters.
+    fields = {
+        "requestMetadata" if key == "request_metadata" else key: value
+        for key, value in kwargs.items()
+    }
+    return _snake_to_camel_keys(
+        fields,
+        excluded_keys={"inputSchema", "properties", "thinking", "requestMetadata"},
+    )
 
 
 def _apply_response_format(kwargs: Dict[str, Any]) -> None:

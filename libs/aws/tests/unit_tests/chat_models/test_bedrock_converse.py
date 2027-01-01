@@ -6527,6 +6527,37 @@ def test_service_tier_passed_to_converse_stream() -> None:
     assert call_kwargs["serviceTier"] == {"type": "flex"}
 
 
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("field", ["request_metadata", "requestMetadata"])
+def test_request_metadata_preserves_log_filter_keys(
+    field: str, streaming: bool
+) -> None:
+    """Only the outer request field follows the Bedrock naming convention."""
+    client = mock.MagicMock()
+    client.converse.return_value = {
+        "output": {"message": {"content": [{"text": "Hello!"}]}},
+        "usage": {"inputTokens": 10, "outputTokens": 5, "totalTokens": 15},
+    }
+    client.converse_stream.return_value = _mock_stream_response()
+    llm = ChatBedrockConverse(
+        client=client,
+        model="anthropic.claude-3-sonnet-20240229-v1:0",
+        region_name="us-west-2",
+        request_metadata={"default_key": "default"},
+    )
+    metadata = {"run_id": "one", "runId": "two", "team_name": "sales"}
+    kwargs: Dict[str, Any] = {field: metadata.copy()}
+
+    if streaming:
+        list(llm.stream("Hi", **kwargs))
+        params = client.converse_stream.call_args.kwargs
+    else:
+        llm.invoke("Hi", **kwargs)
+        params = client.converse.call_args.kwargs
+
+    assert params["requestMetadata"] == metadata
+
+
 def test_additional_model_request_fields_merge_no_duplicate_keys() -> None:
     """Test that additional_model_request_fields from constructor and invoke are merged
     correctly when both use the same key.
