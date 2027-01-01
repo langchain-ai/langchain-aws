@@ -640,30 +640,29 @@ def reasoning_effort_additional_fields(base_model: str, effort: str) -> Dict[str
 
 
 def trim_message_whitespace(messages: List[Any]) -> List[Any]:
-    """Trim trailing whitespace from final AIMessage content."""
+    """Return the messages with trailing whitespace trimmed from a final AIMessage.
+
+    The input list and its messages are left unchanged.
+    """
     if not messages or not isinstance(messages[-1], AIMessage):
         return messages
 
     last_message = messages[-1]
+    content: Any = last_message.content
 
-    if isinstance(last_message.content, str):
-        trimmed = last_message.content.rstrip()
-        if trimmed != last_message.content:
-            last_message.content = trimmed
-    elif isinstance(last_message.content, list):
-        for j, block in enumerate(last_message.content):
-            if (
-                isinstance(block, dict)
-                and block.get("type") == "text"
-                and isinstance(block.get("text"), str)
-            ):
-                trimmed = block["text"].rstrip()
-                if trimmed != block["text"]:
-                    block_dict: dict[Any, Any] = block
-                    block_dict["text"] = trimmed
-                    last_message.content[j] = block_dict
+    if isinstance(content, str):
+        content = content.rstrip()
+    elif isinstance(content, list):
+        content = [
+            {**block, "text": block["text"].rstrip()}
+            if isinstance(block, dict)
+            and block.get("type") == "text"
+            and isinstance(block.get("text"), str)
+            else block
+            for block in content
+        ]
 
-    return messages
+    return [*messages[:-1], last_message.model_copy(update={"content": content})]
 
 
 _MANTLE_GUARDRAILS_ERR_MSG = (

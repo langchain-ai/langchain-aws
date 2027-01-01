@@ -493,6 +493,8 @@ def _format_anthropic_messages(
     messages: List[BaseMessage],
 ) -> Tuple[Optional[Union[str, List[Dict[str, Any]]]], List[Dict[str, Any]]]:
     """Format messages for anthropic."""
+    # Callers such as `trim_messages` pass a list they keep using.
+    messages = list(messages)
     for idx, message in enumerate(messages):
         # Translate v1 content
         if (
