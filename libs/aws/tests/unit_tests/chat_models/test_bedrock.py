@@ -502,6 +502,32 @@ def test__format_anthropic_messages_with_cache_control() -> None:
     assert expected == actual
 
 
+def test__format_anthropic_messages_keeps_cache_control_ttl() -> None:
+    """A `ttl` set on a text block's `cache_control` reaches the request."""
+    cache_control = {"type": "ephemeral", "ttl": "1h"}
+    system = SystemMessage(
+        [{"type": "text", "text": "fuzz", "cache_control": cache_control}]
+    )
+    human = HumanMessage(
+        [{"type": "text", "text": "foo", "cache_control": cache_control}]
+    )
+    ai = AIMessage([{"type": "text", "text": "bar", "cache_control": cache_control}])
+
+    system_blocks, formatted = _format_anthropic_messages(
+        [system, human, ai, HumanMessage("baz")]
+    )
+
+    assert system_blocks == [
+        {"type": "text", "text": "fuzz", "cache_control": cache_control}
+    ]
+    assert formatted[0]["content"] == [
+        {"type": "text", "text": "foo", "cache_control": cache_control}
+    ]
+    assert formatted[1]["content"] == [
+        {"type": "text", "text": "bar", "cache_control": cache_control}
+    ]
+
+
 def test__format_anthropic_messages_system_message_list_content() -> None:
     """Test that system messages with list content return as list of content blocks"""
     system = SystemMessage(

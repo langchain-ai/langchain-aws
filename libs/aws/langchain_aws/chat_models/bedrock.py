@@ -534,7 +534,7 @@ def _format_anthropic_messages(
                             )
                         content_item = {"type": "text", "text": item["text"]}
                         if item.get("cache_control"):
-                            content_item["cache_control"] = {"type": "ephemeral"}
+                            content_item["cache_control"] = item["cache_control"]
                         system_blocks.append(content_item)
                     else:
                         raise ValueError(
@@ -683,7 +683,7 @@ def _format_anthropic_messages(
                         if text.strip():
                             content_item = {"type": "text", "text": text}
                             if item.get("cache_control"):
-                                content_item["cache_control"] = {"type": "ephemeral"}
+                                content_item["cache_control"] = item["cache_control"]
                             if item.get("citations"):
                                 content_item["citations"] = item["citations"]
                             native_blocks.append(content_item)
