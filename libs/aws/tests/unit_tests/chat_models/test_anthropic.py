@@ -6,7 +6,11 @@ from unittest.mock import patch
 
 import anthropic
 import pytest
-from anthropic.types import RawMessageDeltaEvent, RawMessageStopEvent
+from anthropic.types import (
+    RawMessageDeltaEvent,
+    RawMessageStartEvent,
+    RawMessageStopEvent,
+)
 from langchain_anthropic.data._profiles import _PROFILES as ANTHROPIC_PROFILES
 from langchain_core.exceptions import OutputParserException
 from langchain_core.language_models import BaseChatModel
@@ -771,6 +775,63 @@ def test_chat_anthropic_bedrock_stream_message_delta_without_reasoning_tokens() 
         "input_tokens": 0,
         "output_tokens": 188,
         "total_tokens": 188,
+    }
+
+
+@pytest.mark.parametrize(
+    ("cache_creation", "details"),
+    [
+        (
+            {"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 600},
+            {
+                "cache_creation": 0,
+                "ephemeral_5m_input_tokens": 0,
+                "ephemeral_1h_input_tokens": 600,
+            },
+        ),
+        (None, {"cache_creation": 600}),
+    ],
+)
+def test_chat_anthropic_bedrock_stream_message_start_splits_cache_writes_by_ttl(
+    cache_creation: dict | None, details: dict
+) -> None:
+    """Streamed cache writes keep their TTL, because each TTL has its own price."""
+    model = ChatAnthropicBedrock(  # type: ignore[call-arg]
+        model=BEDROCK_MODEL_NAME,
+        region_name="us-east-1",
+    )
+    event = RawMessageStartEvent.model_validate(
+        {
+            "type": "message_start",
+            "message": {
+                "id": "msg_1",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude",
+                "content": [],
+                "stop_reason": None,
+                "stop_sequence": None,
+                "usage": {
+                    "input_tokens": 10,
+                    "output_tokens": 1,
+                    "cache_read_input_tokens": 300,
+                    "cache_creation_input_tokens": 600,
+                    "cache_creation": cache_creation,
+                },
+            },
+        }
+    )
+
+    chunk, _ = model._make_message_chunk_from_anthropic_event(
+        event, coerce_content_to_string=True
+    )
+
+    assert chunk is not None
+    assert chunk.usage_metadata == {
+        "input_tokens": 910,
+        "output_tokens": 0,
+        "total_tokens": 910,
+        "input_token_details": {"cache_read": 300, **details},
     }
 
 
