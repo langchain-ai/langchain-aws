@@ -36,8 +36,8 @@ from .utils import (
     deserialize_metadata,
     generate_checkpoint_id,
     generate_write_id,
+    merge_pending_writes,
     process_write_operations,
-    process_writes_invocation_content_blocks,
     transform_pending_task_writes,
 )
 
@@ -112,8 +112,8 @@ class AsyncBedrockSessionSaver(BaseCheckpointSaver):
         """Asynchronously retrieve pending write operations for a given checkpoint from the Bedrock session.
 
         This method retrieves any pending write operations that were stored for a specific checkpoint.
-        It first gets the most recent invocation step, then retrieves the full details of that step,
-        and finally parses the content blocks to reconstruct the PendingWrite objects.
+        It lists the invocation steps, retrieves the full details of each one,
+        and merges their content blocks into PendingWrite objects.
 
         Args:
             thread_id: Session thread identifier used to locate the checkpoint data
@@ -127,34 +127,35 @@ class AsyncBedrockSessionSaver(BaseCheckpointSaver):
         # Generate unique ID for the write operation
         writes_id = generate_write_id(checkpoint_ns, checkpoint_id)
 
+        # Every put_writes() call stores its own step, so the writes of tasks that ran
+        # in parallel are spread over several steps
+        steps: list[InvocationStep] = []
+        next_token = None
+
         try:
-            # Retrieve most recent invocation step (limit 1) for this writes_id
-            invocation_steps = await self.session_client.list_invocation_steps(
-                ListInvocationStepsRequest(
-                    session_identifier=thread_id,
-                    invocation_identifier=writes_id,
-                    max_results=1,
+            while True:
+                response = await self.session_client.list_invocation_steps(
+                    ListInvocationStepsRequest(
+                        session_identifier=thread_id,
+                        invocation_identifier=writes_id,
+                        next_token=next_token,
+                    )
                 )
-            )
-            invocation_step_summaries = invocation_steps.invocation_step_summaries
+                for summary in response.invocation_step_summaries:
+                    step_response = await self.session_client.get_invocation_step(
+                        GetInvocationStepRequest(
+                            session_identifier=thread_id,
+                            invocation_identifier=writes_id,
+                            invocation_step_id=summary.invocation_step_id,
+                        )
+                    )
+                    steps.append(step_response.invocation_step)
 
-            # Return empty list if no steps found
-            if len(invocation_step_summaries) == 0:
-                return []
+                next_token = response.next_token
+                if next_token is None:
+                    break
 
-            # Get complete details for the most recent step
-            invocation_step = await self.session_client.get_invocation_step(
-                GetInvocationStepRequest(
-                    session_identifier=thread_id,
-                    invocation_identifier=writes_id,
-                    invocation_step_id=invocation_step_summaries[0].invocation_step_id,
-                )
-            )
-
-            content_blocks = invocation_step.invocation_step.payload.content_blocks
-            if not content_blocks:
-                return []
-            return process_writes_invocation_content_blocks(content_blocks, self.serde)
+            return merge_pending_writes(steps, self.serde)
 
         except ClientError as e:
             # Return empty list if resource not found, otherwise re-raise error
@@ -425,10 +426,10 @@ class AsyncBedrockSessionSaver(BaseCheckpointSaver):
 
         This method handles storing write operations by:
         1. Creating a new invocation for the writes
-        2. Retrieving existing pending writes
-        3. Building new content blocks for writes that don't exist
-        4. Preserving existing writes that aren't being updated
-        5. Saving all content blocks in a new invocation step
+        2. Building content blocks for the writes
+        3. Saving the content blocks in a new invocation step
+
+        Writes repeated for the same task are merged when they are read.
 
         Args:
             config (RunnableConfig): Configuration containing thread_id, checkpoint_ns and checkpoint_id
@@ -449,15 +450,9 @@ class AsyncBedrockSessionSaver(BaseCheckpointSaver):
         # Create new session invocation
         await self._create_session_invocation(thread_id, writes_invocation_identifier)
 
-        # Get existing pending writes for this checkpoint
-        current_pending_writes = await self._get_checkpoint_pending_writes(
-            thread_id, checkpoint_ns, checkpoint_id
-        )
-
-        content_blocks, new_writes = process_write_operations(
+        content_blocks = process_write_operations(
             writes,
             task_id,
-            current_pending_writes,
             thread_id,
             checkpoint_ns,
             checkpoint_id,
@@ -466,7 +461,7 @@ class AsyncBedrockSessionSaver(BaseCheckpointSaver):
         )
 
         # Save content blocks if any exist
-        if content_blocks and new_writes:
+        if content_blocks:
             await self._save_invocation_step(
                 thread_id,
                 writes_invocation_identifier,
