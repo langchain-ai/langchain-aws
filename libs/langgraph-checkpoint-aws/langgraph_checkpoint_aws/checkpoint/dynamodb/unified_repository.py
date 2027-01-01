@@ -621,28 +621,81 @@ class UnifiedRepository:
         # Check if all writes are special (can be overwritten)
         all_special = all(w[0] in WRITES_IDX_MAP for w in writes)
 
-        # Build all write items with payload storage
-        for base_item, ref_item in self._build_write_items(
-            thread_id,
-            checkpoint_ns,
-            checkpoint_id,
-            writes,
-            task_id,
-            task_path,
-            allow_overwrites=all_special,
-        ):
-            # Store metadata to base table
-            self.put_single_write_item(
-                checkpoint_id, base_item, allow_overwrites=all_special
+        # Serialize and build all write items upfront so a serialization error
+        # fails before any DynamoDB or S3 writes are persisted.
+        write_items = list(
+            self._build_write_items(
+                thread_id,
+                checkpoint_ns,
+                checkpoint_id,
+                writes,
+                task_id,
+                task_path,
+                allow_overwrites=all_special,
             )
+        )
 
-            # Store Chunks for the record
-            self.storage.store_data(
-                chunk_key=ref_item["chunk_key"],
-                s3_key=ref_item["s3_key"],
-                serialized_data=ref_item["value_data"],
-                allow_overwrite=all_special,
+        written_metadata_keys: list[dict[str, Any]] = []
+        written_payloads: list[tuple[str, StorageLocation]] = []
+
+        try:
+            for base_item, ref_item in write_items:
+                # Store metadata to base table
+                wrote_metadata = self.put_single_write_item(
+                    checkpoint_id, base_item, allow_overwrites=all_special
+                )
+                if wrote_metadata is not False:
+                    written_metadata_keys.append(
+                        {"PK": base_item["PK"], "SK": base_item["SK"]}
+                    )
+
+                # Store Chunks for the record
+                self.storage.store_data(
+                    chunk_key=ref_item["chunk_key"],
+                    s3_key=ref_item["s3_key"],
+                    serialized_data=ref_item["value_data"],
+                    allow_overwrite=all_special,
+                )
+                if wrote_metadata is not False:
+                    written_payloads.append(
+                        (
+                            base_item["ref_key"]["S"],
+                            cast(StorageLocation, base_item["ref_loc"]["S"]),
+                        )
+                    )
+        except Exception:
+            self._rollback_writes(written_metadata_keys, written_payloads)
+            raise
+
+    def _rollback_writes(
+        self,
+        metadata_keys: list[dict[str, Any]],
+        payloads: list[tuple[str, StorageLocation]],
+    ) -> None:
+        """Best-effort rollback of writes persisted earlier in a failed batch."""
+        if metadata_keys:
+            unique_metadata_keys = list(
+                {
+                    (key["PK"]["S"], key["SK"]["S"]): key for key in metadata_keys
+                }.values()
             )
+            try:
+                self._batch_delete_metadata(unique_metadata_keys)
+            except Exception as cleanup_err:
+                logger.warning(
+                    f"Failed to roll back {len(unique_metadata_keys)} write "
+                    f"metadata items: {cleanup_err}"
+                )
+
+        if payloads:
+            unique_payloads = list(dict.fromkeys(payloads))
+            try:
+                self.storage.batch_delete_data(unique_payloads)
+            except Exception as cleanup_err:
+                logger.warning(
+                    f"Failed to roll back {len(unique_payloads)} write "
+                    f"payload items: {cleanup_err}"
+                )
 
     def _build_write_items(
         self,
@@ -733,8 +786,12 @@ class UnifiedRepository:
 
     def put_single_write_item(
         self, checkpoint_id: str, item: dict[str, Any], allow_overwrites: bool = False
-    ) -> None:
-        """Write a single item to base table."""
+    ) -> bool:
+        """Write a single item to base table.
+
+        Returns:
+            True if the item was written, False if it already existed and was skipped.
+        """
         # Optimization: Build parameters once, similar to storage_strategy pattern
         put_params = {
             "TableName": self.table_name,
@@ -747,13 +804,14 @@ class UnifiedRepository:
 
         try:
             self.dynamodb_client.put_item(**put_params)  # type: ignore[arg-type]
+            return True
         except ClientError as err:
             error_code = err.response["Error"]["Code"]
 
             # ConditionalCheckFailedException means item already exists
             if error_code == "ConditionalCheckFailedException" and not allow_overwrites:
                 # Silently ignore - item already exists
-                return
+                return False
 
             # Other errors should be raised
             logger.error(
