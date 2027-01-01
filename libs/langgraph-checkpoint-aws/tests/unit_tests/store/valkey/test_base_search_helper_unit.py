@@ -68,6 +68,21 @@ class TestBaseSearchHelper:
             or "@url:{http\\\\://example.com}" in filters
         )
 
+    def test_build_vector_query_excludes_operator_filters(self) -> None:
+        """Operator filters stay out of TAG prefilter and use post-filter."""
+        query, filters = BaseSearchHelper.build_vector_query(
+            namespace_prefix=("docs",),
+            filter_dict={"score": {"$gt": 2}, "color": "red"},
+            limit=10,
+            offset=0,
+        )
+
+        assert "@score" not in filters
+        assert "$gt" not in filters
+        assert "@color:{red}" in filters
+        assert "@namespace:{docs*}" in filters
+        assert "@score" not in query
+
     def test_build_key_pattern_with_namespace(self) -> None:
         """Test building key pattern with namespace prefix."""
         pattern = BaseSearchHelper.build_key_pattern(("test", "docs"))

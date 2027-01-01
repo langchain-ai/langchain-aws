@@ -47,6 +47,9 @@ class BaseSearchHelper:
         # Add field filters
         if filter_dict:
             for key, value in filter_dict.items():
+                # Operator filters are applied by post-filtering, not TAG prefiltering.
+                if isinstance(value, dict):
+                    continue
                 # Escape special characters in filter values
                 escaped_value = str(value).replace(":", "\\:")
                 filter_parts.append(f"@{key}:{{{escaped_value}}}")
