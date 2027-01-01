@@ -444,7 +444,11 @@ class BedrockInlineAgentsRunnable(RunnableSerializable[List[BaseMessage], BaseMe
             dumpd(self), input, name=config.get("run_name")
         )
 
-        input_text = self._convert_messages_to_text(input)
+        input_dict = {
+            "input_text": self._convert_messages_to_text(input),
+            **kwargs,
+        }
+
         last_message = input[-1]
         if isinstance(last_message, ToolMessage):
             roc_bloc = self._get_roc_block(input)
@@ -468,13 +472,12 @@ class BedrockInlineAgentsRunnable(RunnableSerializable[List[BaseMessage], BaseMe
                     }
                 ],
             }
-            if self.inline_agent_config is not None:
-                self.inline_agent_config["inline_session_state"] = roc_input
-
-        input_dict = {
-            "input_text": input_text,
-            **kwargs,
-        }
+            # Send the tool result with this request only. Bedrock ignores
+            # `inputText` whenever the session state contains tool results.
+            input_dict["inline_agent_config"] = {
+                "inline_session_state": roc_input,
+                **(kwargs.get("inline_agent_config") or {}),
+            }
 
         try:
             response = self._invoke_inline_agent(input_dict)

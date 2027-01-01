@@ -285,6 +285,105 @@ class TestBedrockInlineAgentsRunnable(unittest.TestCase):
             call_args["inlineSessionState"]["invocationId"], my_tool_call_id
         )
 
+    def _tool_result_messages(self) -> List[BaseMessage]:
+        """Build a conversation that ends with a tool result."""
+        roc_block = {
+            "returnControl": {
+                "invocationId": "invocation-1",
+                "invocationInputs": [
+                    {
+                        "functionInvocationInput": {
+                            "actionGroup": "TestGroup",
+                            "function": "testTool",
+                            "parameters": [],
+                        }
+                    }
+                ],
+            }
+        }
+        return [
+            HumanMessage(content="Use the tool"),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    ToolCall(name="TestGroup::testTool", args={}, id="invocation-1")
+                ],
+                additional_kwargs={"roc_log": json.dumps(roc_block)},
+            ),
+            ToolMessage("tool response", tool_call_id="invocation-1"),
+        ]
+
+    def _mock_text_response(self) -> None:
+        self.mock_client.invoke_inline_agent.return_value = {
+            "sessionId": "test-session",
+            "completion": [{"chunk": {"bytes": b"Test response"}}],
+        }
+
+    def test_tool_result_is_not_resent_on_next_turn(self) -> None:
+        """Bedrock ignores inputText when a request carries tool results."""
+        self._mock_text_response()
+        messages = self._tool_result_messages()
+
+        answer = self.runnable.invoke(messages)
+        self.runnable.invoke([*messages, answer, HumanMessage(content="Next question")])
+
+        tool_turn, next_turn = self.mock_client.invoke_inline_agent.call_args_list
+        self.assertEqual(
+            tool_turn.kwargs["inlineSessionState"]["invocationId"], "invocation-1"
+        )
+        self.assertNotIn("inlineSessionState", next_turn.kwargs)
+        self.assertIn("Next question", next_turn.kwargs["inputText"])
+
+    def test_tool_result_is_not_resent_after_error(self) -> None:
+        """A failed tool result request does not affect the next request."""
+        self.mock_client.invoke_inline_agent.side_effect = Exception("Test error")
+        with self.assertRaises(Exception):
+            self.runnable.invoke(self._tool_result_messages())
+
+        self.mock_client.invoke_inline_agent.side_effect = None
+        self._mock_text_response()
+        self.runnable.invoke([HumanMessage(content="Next question")])
+
+        call_args = self.mock_client.invoke_inline_agent.call_args.kwargs
+        self.assertNotIn("inlineSessionState", call_args)
+
+    def test_configured_session_state_is_kept_after_tool_result(self) -> None:
+        """A tool result does not replace the configured session state for good."""
+        self._mock_text_response()
+        session_state = {"sessionAttributes": {"user": "test-user"}}
+        runnable = BedrockInlineAgentsRunnable(
+            client=self.mock_client,
+            region_name="us-west-2",
+            inline_agent_config={
+                **self.inline_agent_config,
+                "inline_session_state": session_state,
+            },
+        )
+
+        runnable.invoke(self._tool_result_messages())
+        runnable.invoke([HumanMessage(content="Next question")])
+
+        tool_turn, next_turn = self.mock_client.invoke_inline_agent.call_args_list
+        self.assertIn(
+            "returnControlInvocationResults", tool_turn.kwargs["inlineSessionState"]
+        )
+        self.assertEqual(next_turn.kwargs["inlineSessionState"], session_state)
+
+    def test_tool_result_is_sent_with_runtime_config(self) -> None:
+        """Runtime configuration is applied to a tool result request."""
+        self._mock_text_response()
+
+        self.runnable.invoke(
+            self._tool_result_messages(),
+            inline_agent_config={"instruction": "Override instruction"},
+        )
+
+        call_args = self.mock_client.invoke_inline_agent.call_args.kwargs
+        self.assertEqual(call_args["instruction"], "Override instruction")
+        self.assertEqual(
+            call_args["inlineSessionState"]["invocationId"], "invocation-1"
+        )
+
     def test_error_handling(self) -> None:
         """Test error handling in invoke method"""
         self.mock_client.invoke_inline_agent.side_effect = Exception("Test error")
