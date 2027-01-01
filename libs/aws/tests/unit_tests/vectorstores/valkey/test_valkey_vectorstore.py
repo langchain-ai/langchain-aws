@@ -161,6 +161,63 @@ class TestValkeyVectorStore:
         assert not mock_ft_create.called
 
 
+class TestSimilaritySearchLimit:
+    """Searches must ask the server for `k` results, not its default of 10."""
+
+    @pytest.mark.parametrize("k", [4, 10, 25, 100])
+    @patch("glide_sync.ft.search")
+    @patch("langchain_aws.vectorstores.valkey.base.get_client")
+    def test_search_sends_limit_k(
+        self, mock_get_client: MagicMock, mock_search: MagicMock, k: int
+    ) -> None:
+        mock_get_client.return_value = MagicMock()
+        mock_search.return_value = [0, {}]
+
+        store = ValkeyVectorStore(
+            valkey_url="valkey://localhost:6379",
+            index_name="test_index",
+            embedding=MagicMock(),
+        )
+        store.similarity_search_by_vector([0.1, 0.2, 0.3], k=k)
+
+        options = mock_search.call_args.kwargs["options"]
+        args = [
+            a.decode(errors="replace") if isinstance(a, bytes) else str(a)
+            for a in options.to_args()
+        ]
+        assert "LIMIT" in args
+        limit_at = args.index("LIMIT")
+        assert args[limit_at + 1 : limit_at + 3] == ["0", str(k)]
+
+    @patch("glide_sync.ft.search")
+    @patch("langchain_aws.vectorstores.valkey.base.get_client")
+    def test_search_returns_more_than_ten(
+        self, mock_get_client: MagicMock, mock_search: MagicMock
+    ) -> None:
+        """Simulate the server honoring LIMIT: every requested hit comes back."""
+        mock_get_client.return_value = MagicMock()
+
+        def fake_search(client, index, query, options):  # type: ignore[no-untyped-def]
+            args = [a for a in options.to_args() if isinstance(a, str)]
+            count = int(args[args.index("LIMIT") + 2]) if "LIMIT" in args else 10
+            docs = {
+                f"doc:{i}".encode(): {b"content": f"d{i}".encode(), b"score": b"0.1"}
+                for i in range(30)
+            }
+            return [30, dict(list(docs.items())[:count])]
+
+        mock_search.side_effect = fake_search
+
+        store = ValkeyVectorStore(
+            valkey_url="valkey://localhost:6379",
+            index_name="test_index",
+            embedding=MagicMock(),
+        )
+        docs = store.similarity_search_by_vector([0.1, 0.2, 0.3], k=20)
+
+        assert len(docs) == 20
+
+
 class TestParseValkeyUrl:
     """Test URL parsing for various connection string formats."""
 
