@@ -1,5 +1,6 @@
 """Test Nova embedding support."""
 
+import asyncio
 import json
 from unittest.mock import Mock, patch
 
@@ -142,3 +143,58 @@ class TestNovaEmbeddings:
         # 3/5 = 0.6, 4/5 = 0.8 (unit vector)
         assert abs(result[0] - 0.6) < 0.001
         assert abs(result[1] - 0.8) < 0.001
+
+
+def _nova_client(mock_create_client: Mock) -> Mock:
+    mock_client = Mock()
+    mock_create_client.return_value = mock_client
+    nova_response = {
+        "embeddings": [{"embeddingType": "TEXT", "embedding": [0.1, 0.2, 0.3]}]
+    }
+    mock_client.invoke_model.return_value = {
+        "body": Mock(read=lambda: json.dumps(nova_response))
+    }
+    return mock_client
+
+
+class TestNovaEmbeddingPurpose:
+    """Test embeddingPurpose sent for Nova queries and documents."""
+
+    @patch("langchain_aws.embeddings.bedrock.create_aws_client")
+    def test_embed_query_uses_retrieval_purpose(self, mock_create_client: Mock) -> None:
+        mock_client = _nova_client(mock_create_client)
+        embeddings = BedrockEmbeddings(
+            model_id="amazon.nova-2-multimodal-embeddings-v1:0"
+        )
+        embeddings.embed_query("test query")
+
+        body = json.loads(mock_client.invoke_model.call_args.kwargs["body"])
+        assert body["singleEmbeddingParams"]["embeddingPurpose"] == "GENERIC_RETRIEVAL"
+
+    @patch("langchain_aws.embeddings.bedrock.create_aws_client")
+    def test_aembed_query_uses_retrieval_purpose(
+        self, mock_create_client: Mock
+    ) -> None:
+        mock_client = _nova_client(mock_create_client)
+        embeddings = BedrockEmbeddings(
+            model_id="amazon.nova-2-multimodal-embeddings-v1:0"
+        )
+        asyncio.run(embeddings.aembed_query("test query"))
+
+        body = json.loads(mock_client.invoke_model.call_args.kwargs["body"])
+        assert body["singleEmbeddingParams"]["embeddingPurpose"] == "GENERIC_RETRIEVAL"
+
+    @patch("langchain_aws.embeddings.bedrock.create_aws_client")
+    def test_embed_documents_keeps_index_purpose(
+        self, mock_create_client: Mock
+    ) -> None:
+        mock_client = _nova_client(mock_create_client)
+        embeddings = BedrockEmbeddings(
+            model_id="amazon.nova-2-multimodal-embeddings-v1:0"
+        )
+        embeddings.embed_documents(["doc1", "doc2"])
+
+        assert mock_client.invoke_model.call_count == 2
+        for call in mock_client.invoke_model.call_args_list:
+            body = json.loads(call.kwargs["body"])
+            assert body["singleEmbeddingParams"]["embeddingPurpose"] == "GENERIC_INDEX"
