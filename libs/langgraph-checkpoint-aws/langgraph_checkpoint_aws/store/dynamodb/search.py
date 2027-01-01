@@ -11,7 +11,7 @@ import logging
 import math
 from typing import TYPE_CHECKING, Any
 
-from langgraph.store.base import ListNamespacesOp, SearchItem, SearchOp
+from langgraph.store.base import ListNamespacesOp, MatchCondition, SearchItem, SearchOp
 
 from .vector import _FILTER_OVERFETCH, _MAX_TOP_K, _VECTOR_INDEX_NAME
 
@@ -295,16 +295,12 @@ class DynamoDBSearchMixin:
         Returns:
             Filtered list of namespaces.
         """
-        filtered = namespaces
-
-        # Apply match conditions (prefix/suffix)
-        for condition in op.match_conditions or ():
-            if condition.match_type == "prefix":
-                prefix = condition.path
-                filtered = [ns for ns in filtered if ns[: len(prefix)] == prefix]
-            elif condition.match_type == "suffix":
-                suffix = condition.path
-                filtered = [ns for ns in filtered if ns[-len(suffix) :] == suffix]
+        conditions = op.match_conditions or ()
+        filtered = [
+            ns
+            for ns in namespaces
+            if all(_namespace_matches(ns, c) for c in conditions)
+        ]
 
         # Apply max_depth
         if op.max_depth is not None:
@@ -313,3 +309,17 @@ class DynamoDBSearchMixin:
             filtered = list(dict.fromkeys(filtered))
 
         return sorted(filtered)
+
+
+def _namespace_matches(namespace: tuple[str, ...], condition: MatchCondition) -> bool:
+    """Element-wise prefix/suffix match with ``*`` wildcards, as in InMemoryStore."""
+    path = tuple(condition.path)
+    if len(namespace) < len(path):
+        return False
+    if condition.match_type == "prefix":
+        pairs = zip(namespace, path, strict=False)
+    elif condition.match_type == "suffix":
+        pairs = zip(reversed(namespace), reversed(path), strict=False)
+    else:
+        raise ValueError(f"Unsupported match type: {condition.match_type}")
+    return all(p == "*" or n == p for n, p in pairs)
