@@ -5729,6 +5729,54 @@ def test_reasoning_effort_nova2_translates_to_reasoning_config() -> None:
     assert "maxTokens" not in call_kwargs["inferenceConfig"]
 
 
+def test_reasoning_effort_nova2_high_unsets_max_tokens_with_invoke_fields() -> None:
+    """Unset maxTokens when constructor high reasoning is merged with invoke fields."""
+    mocked_client = mock.MagicMock()
+    mocked_client.converse.side_effect = lambda **_: {
+        "output": {"message": {"content": [{"text": "Hello!"}]}},
+        "usage": {"inputTokens": 10, "outputTokens": 5, "totalTokens": 15},
+    }
+    llm = ChatBedrockConverse(
+        client=mocked_client,
+        model="amazon.nova-2-lite-v1:0",
+        region_name="us-east-1",
+        max_tokens=2048,
+        reasoning_effort="high",
+        profile={"reasoning_effort_levels": ["low", "medium", "high"]},
+    )  # type: ignore[call-arg]
+
+    # Passing an unrelated invoke-level additional field must still unset maxTokens
+    # because the merged payload still carries constructor reasoningConfig (high).
+    llm.invoke(
+        [HumanMessage(content="Hi")],
+        max_tokens=512,
+        additional_model_request_fields={"inferenceConfig": {"topK": 40}},
+    )
+    call_kwargs = mocked_client.converse.call_args[1]
+    assert "maxTokens" not in call_kwargs["inferenceConfig"]
+    assert call_kwargs["additionalModelRequestFields"] == {
+        "reasoningConfig": {"type": "enabled", "maxReasoningEffort": "high"},
+        "inferenceConfig": {"topK": 40},
+    }
+
+    # Overriding reasoning_effort to a lower level at invoke time keeps maxTokens.
+    llm.invoke([HumanMessage(content="Hi")], reasoning_effort="low")
+    call_kwargs = mocked_client.converse.call_args[1]
+    assert call_kwargs["inferenceConfig"]["maxTokens"] == 2048
+    assert call_kwargs["additionalModelRequestFields"]["reasoningConfig"] == {
+        "type": "enabled",
+        "maxReasoningEffort": "low",
+    }
+
+    # Explicitly clearing reasoningConfig with None must not raise AttributeError.
+    llm.invoke(
+        [HumanMessage(content="Hi")],
+        additional_model_request_fields={"reasoningConfig": None},
+    )
+    call_kwargs = mocked_client.converse.call_args[1]
+    assert call_kwargs["inferenceConfig"]["maxTokens"] == 2048
+
+
 def test_reasoning_effort_nova2_invalid_level_raises() -> None:
     """Test an effort level unsupported by the model's profile raises ValueError."""
     with pytest.raises(ValueError, match="reasoning_effort='xhigh' is not supported"):

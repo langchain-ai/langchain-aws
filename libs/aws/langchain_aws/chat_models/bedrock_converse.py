@@ -2138,20 +2138,29 @@ class ChatBedrockConverse(BaseChatModel):
         outputConfig: Optional[dict] = None,
         stream: Optional[bool] = True,
     ) -> Dict[str, Any]:
+        # Merge additional_model_request_fields: invoke-level values override
+        # constructor defaults. Values are passed through without key
+        # transformation -- the user is responsible for providing keys in
+        # the specific format that the target model expects.
+        constructor_fields = self.additional_model_request_fields
+        invoke_fields = additionalModelRequestFields
+
+        if constructor_fields or invoke_fields:
+            merged_additional_fields = {
+                **(constructor_fields or {}),
+                **(invoke_fields or {}),
+            }
+        else:
+            merged_additional_fields = {}
+
         if not inferenceConfig:
             # Check if we need to unset maxTokens for high reasoning effort
-            final_additional_fields = (
-                additionalModelRequestFields or self.additional_model_request_fields
+            reasoning_config = merged_additional_fields.get("reasoningConfig")
+            should_unset_max_tokens = (
+                isinstance(reasoning_config, dict)
+                and reasoning_config.get("type") == "enabled"
+                and reasoning_config.get("maxReasoningEffort") == "high"
             )
-            should_unset_max_tokens = False
-
-            if final_additional_fields:
-                reasoning_config = final_additional_fields.get("reasoningConfig", {})
-                if (
-                    reasoning_config.get("type") == "enabled"
-                    and reasoning_config.get("maxReasoningEffort") == "high"
-                ):
-                    should_unset_max_tokens = True
 
             resolved_temperature = (
                 self.temperature if temperature is None else temperature
@@ -2191,21 +2200,6 @@ class ChatBedrockConverse(BaseChatModel):
             toolConfig = {"tools": _format_tools(tools), "toolChoice": toolChoice}
 
         tier = serviceTier or self.service_tier
-
-        # Merge additional_model_request_fields: invoke-level values override
-        # constructor defaults. Values are passed through without key
-        # transformation -- the user is responsible for providing keys in
-        # the specific format that the target model expects.
-        constructor_fields = self.additional_model_request_fields
-        invoke_fields = additionalModelRequestFields
-
-        if constructor_fields or invoke_fields:
-            merged_additional_fields = {
-                **(constructor_fields or {}),
-                **(invoke_fields or {}),
-            }
-        else:
-            merged_additional_fields = {}
 
         if tier == "ultrafast":
             merged_additional_fields.setdefault("service_tier", tier)
