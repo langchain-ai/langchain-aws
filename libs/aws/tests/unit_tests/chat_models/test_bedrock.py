@@ -1039,6 +1039,106 @@ def test_with_structured_output_streaming_yields_multiple_chunks() -> None:
     )
 
 
+@pytest.mark.parametrize("include_raw", [False, True])
+def test_with_structured_output_thinking_missing_tool_call(
+    include_raw: bool,
+) -> None:
+    """Missing tool calls with thinking/unforced models surface via parsing_error."""
+    from unittest.mock import patch
+
+    from langchain_core.exceptions import OutputParserException
+    from langchain_core.outputs import ChatGeneration, ChatResult
+
+    class Answer(BaseModel):
+        answer: str
+
+    no_tool_result = ChatResult(
+        generations=[ChatGeneration(message=AIMessage(content="Plain text reply."))]
+    )
+    model = ChatBedrock(
+        model_id="us.anthropic.claude-sonnet-5-5",
+        region_name="us-east-1",
+    )  # type: ignore[call-arg]
+    structured = model.with_structured_output(Answer, include_raw=include_raw)
+
+    with patch.object(ChatBedrock, "_generate", return_value=no_tool_result):
+        if include_raw:
+            out = cast(dict, structured.invoke("hi"))
+            assert isinstance(out["raw"], AIMessage)
+            assert out["raw"].content == "Plain text reply."
+            assert out["parsed"] is None
+            assert isinstance(out["parsing_error"], OutputParserException)
+        else:
+            with pytest.raises(OutputParserException, match="expected to call tools"):
+                structured.invoke("hi")
+
+    if include_raw:
+        tool_result = ChatResult(
+            generations=[
+                ChatGeneration(
+                    message=AIMessage(
+                        content="",
+                        tool_calls=[
+                            {
+                                "name": "Answer",
+                                "args": {"answer": "42"},
+                                "id": "toolu_1",
+                                "type": "tool_call",
+                            }
+                        ],
+                    )
+                )
+            ]
+        )
+        with patch.object(ChatBedrock, "_generate", return_value=tool_result):
+            out = cast(dict, structured.invoke("hi"))
+        assert out["parsed"] == Answer(answer="42")
+        assert out["parsing_error"] is None
+        assert isinstance(out["raw"], AIMessage)
+
+
+@pytest.mark.parametrize("use_async", [False, True], ids=["stream", "astream"])
+async def test_with_structured_output_thinking_stream_preserves_raw(
+    use_async: bool,
+) -> None:
+    """Streaming with include_raw yields raw chunks before reporting missing tool."""
+    from unittest.mock import patch
+
+    from langchain_core.exceptions import OutputParserException
+    from langchain_core.messages import AIMessageChunk
+    from langchain_core.outputs import ChatGenerationChunk
+
+    class Answer(BaseModel):
+        answer: str
+
+    chunks = [
+        ChatGenerationChunk(message=AIMessageChunk(content="Hello ")),
+        ChatGenerationChunk(message=AIMessageChunk(content="world")),
+    ]
+    model = ChatBedrock(
+        model_id="us.anthropic.claude-sonnet-5-5",
+        region_name="us-east-1",
+    )  # type: ignore[call-arg]
+    structured = model.with_structured_output(Answer, include_raw=True)
+
+    with patch.object(ChatBedrock, "_stream", return_value=iter(chunks)):
+        results = (
+            [chunk async for chunk in structured.astream("hi")]
+            if use_async
+            else list(structured.stream("hi"))
+        )
+
+    assert len(results) > 1
+    for raw_item in results[:-1]:
+        assert isinstance(raw_item, dict)
+        assert raw_item.keys() == {"raw"}
+    assert "".join(item["raw"].content for item in results[:-1]) == "Hello world"
+    final = results[-1]
+    assert isinstance(final, dict)
+    assert final["parsed"] is None
+    assert isinstance(final["parsing_error"], OutputParserException)
+
+
 @mock.patch("langchain_aws.llms.bedrock.create_aws_client")
 def test_structured_output_json_schema_via_converse_passthrough(
     mock_create_aws_client: Any,
